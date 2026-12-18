@@ -23,3 +23,5 @@ dist/
 *.tsbuildinfo
 app/test-results/
 **/test-results/
+.neon
+.env.local

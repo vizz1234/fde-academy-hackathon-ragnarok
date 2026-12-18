@@ -25,6 +25,7 @@ Voice layer only. Team decisions are in `../DECISIONS.md`. Items marked UNVERIFI
 - **Revisit when:** `/ask` is mounted in the same app (then call it in-process) or its contract changes.
 
 ## 4. Turn-based push-to-talk, not full-duplex streaming
+> **Superseded in part (2026-12-19):** the React workspace now has a hands-free conversation with interruption (decision 9). The standalone `/voice` page is still push-to-talk.
 - **Context:** D9 needs one question, one spoken answer, sources on screen.
 - **Options:** (a) streaming STT/TTS with barge-in; (b) record, upload, transcribe, ask, speak.
 - **Chosen because:** MediaRecorder upload is already working, needs no WebSocket and is easy to test with mocks; a question takes under 10 s of speech and the file cap is 10 MB.
@@ -57,3 +58,29 @@ Voice layer only. Team decisions are in `../DECISIONS.md`. Items marked UNVERIFI
 - **Chosen because:** only the core knows the role and the data; the voice layer sees only text.
 - **Rule:** the voice layer never holds, logs, speaks or displays the password, and adds no role logic. Spoken SIU answers are whatever `/ask` returns for that role.
 - **Revisit when:** never inside voice.
+
+## 9. Hands-free conversation in the React workspace, with interruption
+- **Context:** the user wanted speech to speech in the real UI (the waveform button), where the person can cut in while the answer is spoken.
+- **Chosen:** `app/frontend/src/components/useVoiceConversation.ts`: MediaRecorder plus an AudioContext level meter, an adaptive speech threshold, at least 300 ms of voiced sound before a recording counts, 1.6 s of silence ends a turn, and an interruption needs three loud frames within 400 ms after an echo calibration. After 7 s without speech it tries again quietly; the third silent stretch (about 22 s) ends the conversation. The counter resets whenever words are recognised.
+- **Trade-off:** thresholds are tuned with synthetic audio and one microphone; headphones are recommended for the demo because speaker echo can still trigger an interruption.
+- **Revisit when:** a real-voice test with ten phrases (Hindi, Hinglish, English) shows missed or false interruptions; then consider a trained voice-activity model.
+
+## 10. Intent gate: only insurance questions reach `/ask`
+- **Context:** `/ask` is slow and costs a model call; greetings, "okay stop it", and speech-to-text phantoms such as "and the" must not trigger a database search or a "let me check" reply.
+- **Chosen:** a whitelist in `smalltalk.py`. Strong insurance words, identifiers and amounts go to `/ask`. A short follow-up counts only within 60 s of an answered question. Weak everyday words (car, rules, report) make a "maybe", which gets a one-word INSURANCE or OTHER check from the Groq model (`gate_llm.py`; any error counts as OTHER, repeated phrases are cached). Everything else is answered locally or ignored. Function-word-only transcripts and sounds under 300 ms are dropped.
+- **Trade-off:** a real question phrased only with weak words can get a short "ask me about a claim or policy" pointer when the model check fails. Clear insurance questions are unaffected.
+- **Revisit when:** the real-voice test shows real questions refused.
+
+## 11. Per-client rate limit on `/voice/*`
+- **Context:** the voice endpoints spend Sarvam and Groq credit and have no login.
+- **Chosen:** `ratelimit.py`, a sliding window per client address, default 90 requests a minute (`VOICE_RATE_LIMIT`, 0 = off). The page itself is exempt. `X-Forwarded-For` is ignored unless `VOICE_TRUST_PROXY=1`; on Cloud Run set it, otherwise every visitor shares one address and one bucket.
+- **Trade-off:** per-address limits do not stop a determined attacker with many addresses.
+
+## 12. Privacy of spoken answers
+- **Context:** to speak an answer the voice layer sends its text to Sarvam (text to speech), and recorded speech goes to Sarvam or, as fallback, Groq.
+- **Rule:** the spoken text is rewritten to omit file names and keep masked numbers masked; keys live only in the host's environment (`SARVAM_API_KEY`, `GROQ_API_KEY`), never in the image or the repository. This is a stated limit of the demo: claims data in answers leaves the deployment for those two vendors.
+
+## 13. Document uploads during a conversation (workspace extension)
+- **Context:** the scored `/ask` contract has no attachments; the workspace lets a user attach a file, then sends `document_ids`.
+- **Chosen:** audio uploads are transcribed through the voice layer (up to 120 s, chunks of at most 28 s), and a recording that cannot be transcribed is refused with a reason instead of being "ready" with placeholder text. PDF pages that carry a picture are read as images too, and a different amount in the image than in the text layer produces a "verify against the original" passage. Removing an attachment before sending deletes the file. Rendering is capped at 25 megapixels per page and OCR timeouts give a friendly error. The built-in corpus does not transcribe audio unless `CORPUS_TRANSCRIBE_AUDIO=1`, so tests and indexing spend no credit.
+- **Open (needs the backend owners):** search only the sent `document_ids`, label upload sources as "Your upload:", cap upload hits, and mask Aadhaar and registration numbers in executive evidence (see `UPLOADS_TEAM_NOTE.md`).

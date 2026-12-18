@@ -1594,3 +1594,67 @@ dialog::backdrop {
     transition: none !important;
   }
 }
+
+.voice-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  margin: 0 12px 6px;
+  background: #edf2e5;
+  border-radius: 8px;
+  font-size: 13.5px;
+}
+.voice-bar button {
+  margin-left: auto;
+  font-size: 13px;
+  color: #b44636;
+}
+.voice-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #839186;
+}
+.voice-dot.listening {
+  background: #b44636;
+  animation: voice-pulse 1.2s ease-in-out infinite;
+}
+.voice-dot.speaking {
+  background: #1d5143;
+  animation: voice-pulse 0.8s ease-in-out infinite;
+}
+@keyframes voice-pulse {
+  50% {
+    transform: scale(1.5);
+    opacity: 0.6;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-dot {
+    animation: none !important;
+  }
+}
+
+.voice-meter {
+  width: 90px;
+  height: 6px;
+  border-radius: 3px;
+  background: #d5dfcc;
+  overflow: hidden;
+}
+.voice-meter > span {
+  display: block;
+  height: 100%;
+  background: #1d5143;
+  transition: width 0.08s linear;
+}
+
+.local-answer {
+  margin-top: 8px;
+  padding: 10px 14px;
+  background: #edf2e5;
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 1.5;
+}

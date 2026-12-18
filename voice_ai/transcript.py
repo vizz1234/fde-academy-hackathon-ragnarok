@@ -44,6 +44,14 @@ def _words(text: str):
     return re.findall(r"(?:[^\W_]|[\u0900-\u0963\u0966-\u097F])+", (text or "").lower())  # Devanagari marks count, the danda does not
 
 
+# Words that mean nothing on their own. One to three of them in a row is what a model invents from silence ("and the").
+_FUNCTION_WORDS = {
+    "and", "or", "but", "the", "a", "an", "of", "to", "for", "in", "on", "at", "by", "from", "with", "that", "this",
+    "is", "are", "was", "it", "so", "if", "as", "then", "also", "i", "we", "you",
+    "और", "का", "की", "के", "को", "में", "से", "पर", "तो", "कि", "भी", "या", "ये", "वो", "है", "हैं",
+}
+
+
 def is_hallucination(text) -> bool:
     """True for a transcript that is almost certainly not something a person said to the assistant."""
     if not isinstance(text, str):
@@ -57,6 +65,9 @@ def is_hallucination(text) -> bool:
     if not words:
         return True
     if words in _NOISE_PHRASES:
+        return True
+    ws = words.split()
+    if len(ws) <= 3 and all(w in _FUNCTION_WORDS for w in ws):
         return True
     return any(words.startswith(p) for p in _NOISE_PREFIXES)
 

@@ -7,6 +7,7 @@ reply is shown on screen with its sources and spoken back.
   POST /voice/stt        audio upload -> {"text", "engine"}   (Sarvam Saaras -> Groq Whisper -> local faster-whisper)
   POST /voice/ask        validated forward of {question, user, conversation_id} to ASK_URL; reply returned unchanged
   POST /voice/tts        {text, lang} -> audio bytes (Sarvam Bulbul); the text is made speakable first
+  POST /voice/intent     {text, after_query} -> {"kind": "query" | "smalltalk" | "offtopic" | "repeat" | "silent" | "incomplete"}; only "query" goes to /ask
   POST /voice/speakable  {text, lang, sources?} -> {"speech", "sources"} for the browser fallback voice
 
 Environment (read at call time): ASK_URL, SARVAM_API_KEY, GROQ_API_KEY, WHISPER_MODEL.
@@ -18,15 +19,16 @@ import re
 from pathlib import Path
 
 import httpx
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from voice_ai import conversation, engines
+from voice_ai import conversation, engines, gate_llm, smalltalk
+from voice_ai.ratelimit import rate_limit
 from voice_ai.speech_text import sources_for_screen, to_speakable
 from voice_ai.transcript import normalise_transcript
 
 log = logging.getLogger("voice_ai.router")
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(rate_limit)])
 HERE = Path(__file__).parent
 DEFAULT_ASK_URL = "http://127.0.0.1:8000/ask"
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
@@ -182,6 +184,18 @@ async def ack(lang: str = "en-IN", n: int = 0):
             return Response(status_code=204)  # no acknowledgement is better than an error
     audio, mime = _ACK_CACHE[key]
     return Response(content=audio, media_type=mime)
+
+
+@router.post("/voice/intent")
+async def intent(payload: dict):
+    """Small talk ("can you hear me?") is answered here and never sent to /ask; everything else is a query."""
+    text = payload.get("text") if isinstance(payload, dict) else None
+    after = isinstance(payload, dict) and payload.get("after_query") is True
+    result = smalltalk.classify(text, after_query=after)
+    if result.pop("maybe", False):  # the rules are unsure: a model may say yes, anything else stays off-topic
+        if await gate_llm.is_insurance(text, after):
+            return {"kind": "query"}
+    return result
 
 
 @router.post("/voice/speech")

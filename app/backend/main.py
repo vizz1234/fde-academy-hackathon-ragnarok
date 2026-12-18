@@ -1,7 +1,7 @@
 import logging
-import os
 import re
 import sqlite3
+import unicodedata
 import uuid
 from pathlib import Path
 from typing import Annotated
@@ -18,6 +18,27 @@ from .schemas import Ask, Reply
 
 app = FastAPI(title="LaneSure Workspace", version="1.0.0")
 log = logging.getLogger(__name__)
+
+
+def _mount_voice():
+    """Optional voice layer (voice_ai/). A failure here must never stop the core app from starting."""
+    try:
+        import os
+        import sys
+
+        root = str(APP_DIR.parent)
+        if root not in sys.path:
+            sys.path.append(root)
+        from voice_ai.router import router as voice_router
+
+        # Same process: /voice/ask forwards to this app's own /ask unless ASK_URL is set explicitly.
+        os.environ.setdefault("ASK_URL", f"http://127.0.0.1:{os.getenv('PORT', '8000')}/ask")
+        app.include_router(voice_router)
+    except Exception as e:  # noqa: BLE001
+        log.warning("voice layer not mounted: %s", type(e).__name__)
+
+
+_mount_voice()
 
 
 def identity(x_user_id: str = Header(default="CU-11738")):
@@ -96,11 +117,20 @@ def data_page(
         raise HTTPException(404, str(exc)) from exc
 
 
+def clean_filename(filename: str | None) -> str:
+    """Base name only, without control or bidirectional characters (they can disguise a file type), at most 180
+    characters with the extension kept, so a long but genuine scan name is not refused as an unsupported type."""
+    base = Path((filename or "document").replace("\\", "/")).name
+    base = "".join(ch for ch in base if ch.isprintable() and unicodedata.category(ch) != "Cf").strip() or "document"
+    ext = Path(base).suffix[:12]
+    return (base[: 180 - len(ext)] + ext) if len(base) > 180 else base
+
+
 @app.post("/api/documents", status_code=201)
 async def upload(
     file: Annotated[UploadFile, File()], owner: Annotated[str, Depends(identity)]
 ):
-    name = Path((file.filename or "document").replace("\\", "/")).name[:180]
+    name = clean_filename(file.filename)
     ext = Path(name).suffix.lower()
     if ext not in TYPES:
         raise HTTPException(
@@ -596,17 +626,6 @@ async def internal_rag_endpoint(payload: dict, x_retrieval_mode: str | None = He
         instructions=payload.get("instructions"),
     )
     return await run_in_threadpool(rag_engine.ask, ask_obj, x_retrieval_mode)
-
-
-# Also mount Voice AI (/voice, /voice/stt, /voice/tts, /voice/ask) on the React Workspace server!
-_REPO_ROOT = str(APP_DIR.parent)
-if _REPO_ROOT not in __import__("sys").path:
-    __import__("sys").path.insert(0, _REPO_ROOT)
-try:
-    from voice_ai.router import router as _voice_router
-    app.include_router(_voice_router)
-except Exception:
-    pass
 
 
 DIST = APP_DIR / "frontend" / "dist"
