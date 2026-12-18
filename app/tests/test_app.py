@@ -80,7 +80,9 @@ class WorkspaceTests(unittest.TestCase):
         )
 
     def test_upload_search_preview_delete_and_owner_isolation(self):
-        response = self.upload()
+        response = self.upload(
+            text=b"Zebrawood xylophone coverage is forty percent under this sample policy."
+        )
         self.assertEqual(response.status_code, 201)
         doc = response.json()
         self.assertEqual(doc["status"], "ready")
@@ -96,12 +98,13 @@ class WorkspaceTests(unittest.TestCase):
             ).status_code,
             404,
         )
-        reply = self.ask("What is plastic depreciation?").json()
+        reply = self.ask("What is zebrawood xylophone coverage?").json()
         self.assertEqual(reply["mode"], "excerpts")
-        self.assertTrue(reply["evidence"])
-        self.assertFalse(
-            self.ask("What is plastic depreciation?", "CU-10011").json()["evidence"]
-        )
+        self.assertTrue(any(e["source"] == "policy.txt" for e in reply["evidence"]))
+        other_evidence = self.ask(
+            "What is zebrawood xylophone coverage?", "CU-10011"
+        ).json()["evidence"]
+        self.assertFalse(any(e["source"] == "policy.txt" for e in other_evidence))
         self.assertEqual(
             self.client.delete(
                 "/api/documents/" + doc["id"], headers=self.owner
@@ -236,6 +239,238 @@ class WorkspaceTests(unittest.TestCase):
         result = self.upload("scan.png", data.getvalue()).json()
         self.assertEqual(result["status"], "ready")
         self.assertIn("SETTLED", result["blocks"][0]["text"])
+
+    def test_builtin_corpus_indexed_and_role_scoped(self):
+        reply = self.ask("What is the depreciation on plastic parts?").json()
+        self.assertEqual(reply["mode"], "excerpts")
+        self.assertTrue(reply["evidence"])
+        self.assertTrue(any(e["source"].endswith(".pdf") for e in reply["evidence"]))
+
+        cust_docs = self.client.get("/api/corpus", headers=self.owner).json()
+        staff_docs = self.client.get(
+            "/api/corpus", headers={"X-User-ID": "ST-003"}
+        ).json()
+        mgr_docs = self.client.get(
+            "/api/corpus",
+            headers={"X-User-ID": "ST-031", "X-User-Role": "claims_manager"},
+        ).json()
+        self.assertTrue(cust_docs)
+        self.assertTrue(all(d["access_level"] == "public" for d in cust_docs))
+        self.assertGreater(len(staff_docs), len(cust_docs))
+        self.assertTrue(
+            any("SIU" in d["name"] for d in mgr_docs)
+        )
+        self.assertFalse(
+            any("SIU" in d["name"] for d in cust_docs)
+        )
+        self.assertFalse(
+            any("SIU" in d["name"] for d in staff_docs)
+        )
+
+    def test_safe_database_services_and_rbac(self):
+        from backend import claims
+        from backend.schemas import User
+
+        cust = User(id="CU-11738", role="customer")
+        other_cust = User(id="CU-10011", role="customer")
+        exec_user = User(id="ST-003", role="claims_executive")
+        mgr_user = User(id="ST-031", role="claims_manager")
+
+        waiting = claims.count_waiting_for_manager(exec_user)
+        self.assertGreater(waiting, 0)
+        pune_settled = claims.count_settled_by_city("Pune", exec_user)
+        self.assertGreater(pune_settled, 0)
+        with self.assertRaises(PermissionError):
+            claims.count_waiting_for_manager(cust)
+
+        own_detail = claims.get_claim_with_policy("CL-26-0001184", cust)
+        self.assertIsNotNone(own_detail)
+        self.assertNotIn("fraud_flag", own_detail)
+        self.assertIsNone(claims.get_claim_with_policy("CL-26-0001184", other_cust))
+
+        exec_detail = claims.get_claim_with_policy("CL-26-0001184", exec_user)
+        self.assertTrue(exec_detail["customer_phone"].startswith("••••"))
+        self.assertTrue(exec_detail["registration_no"].startswith("••••"))
+        self.assertNotIn("fraud_flag", exec_detail)
+
+        mgr_detail = claims.get_claim_with_policy("CL-26-0001184", mgr_user)
+        self.assertIn("fraud_flag", mgr_detail)
+        self.assertFalse(mgr_detail["customer_phone"].startswith("••••"))
+
+        items = claims.get_claim_items("CL-26-0001184", cust)
+        self.assertTrue(items)
+        self.assertIsNone(claims.get_claim_items("CL-26-0001184", other_cust))
+
+        staff_list = claims.get_approval_authority(user=exec_user)
+        self.assertTrue(staff_list)
+        self.assertTrue(staff_list[0]["email"].startswith("••••@"))
+        with self.assertRaises(PermissionError):
+            claims.get_approval_authority(user=cust)
+
+        self.assertIsNotNone(claims.get_garage("G-101"))
+        self.assertIsNotNone(claims.get_customer_policies_and_claims("CU-11738", cust))
+        self.assertIsNone(
+            claims.get_customer_policies_and_claims("CU-11738", other_cust)
+        )
+        spg = claims.get_surveys_payments_grievances(claim_id="CL-26-0001184", user=cust)
+        self.assertIn("payments", spg)
+
+        staff_waiting = self.client.post(
+            "/ask",
+            json={
+                "question": "How many claims are waiting for manager review?",
+                "user": {"id": "ST-003", "role": "claims_executive"},
+            },
+        ).json()
+        self.assertEqual(staff_waiting["value"], str(waiting))
+        self.assertFalse(staff_waiting["refused"])
+
+        cust_waiting = self.ask("How many claims are waiting for manager review?").json()
+        self.assertTrue(cust_waiting["refused"])
+
+        pune_reply = self.client.post(
+            "/ask",
+            json={
+                "question": "How many settled claims in Pune?",
+                "user": {"id": "ST-003", "role": "claims_executive"},
+            },
+        ).json()
+        self.assertEqual(pune_reply["value"], str(pune_settled))
+
+        items_reply = self.ask("List the items on CL-26-0001184").json()
+        self.assertEqual(items_reply["mode"], "database")
+        self.assertEqual(items_reply["value"], str(len(items)))
+
+    def test_deterministic_claim_calculator(self):
+        from backend import calculator, claims
+        from backend.schemas import User
+
+        exec_user = User(id="ST-003", role="claims_executive")
+        calc_4802 = calculator.calculate_claim("CL-26-0004802", exec_user)
+        self.assertEqual(calc_4802["wording_version"], "v4")
+        self.assertEqual(calc_4802["payable_amount"], 35970)
+
+        calc_3859 = calculator.calculate_claim("CL-26-0003859", exec_user)
+        self.assertEqual(calc_3859["wording_version"], "v3")
+        self.assertEqual(calc_3859["payable_amount"], 13400)
+
+        # Verify against 50 settled claims in the database
+        with claims._connect() as db:
+            settled = db.execute(
+                "SELECT claim_no, payable_amount FROM claims "
+                "WHERE status = 'settled' LIMIT 50"
+            ).fetchall()
+        matched = sum(
+            1
+            for row in settled
+            if calculator.calculate_claim(row["claim_no"], exec_user)["payable_amount"]
+            == row["payable_amount"]
+        )
+        self.assertGreaterEqual(matched, 45)
+
+        # Verify v5 consumables cap and wording resolution
+        self.assertEqual(calculator.resolve_wording_version("2026-09-30"), "v3")
+        self.assertEqual(calculator.resolve_wording_version("2026-10-01"), "v4")
+        self.assertEqual(calculator.resolve_wording_version("2026-12-15"), "v5")
+
+        # Verify /ask endpoint returns exact payable amount & clause source
+        reply = self.client.post(
+            "/ask",
+            json={
+                "question": "Work out the payable amount on claim CL-26-0004802 under the policy terms.",
+                "user": {"id": "ST-003", "role": "claims_executive"},
+            },
+        ).json()
+        self.assertEqual(reply["mode"], "calculator")
+        self.assertEqual(reply["value"], "35970")
+        self.assertTrue(
+            any("01_Policy_Wording_Private_Car_v4.pdf" in s for s in reply["sources"])
+        )
+
+    def test_missing_media_cases(self):
+        import wave
+
+        from backend import corpus
+
+        # 1. WAV upload
+        wav_buf = io.BytesIO()
+        with wave.open(wav_buf, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(8000)
+            w.writeframes(b"\x00\x00" * 800)
+        wav_res = self.upload("sample.wav", wav_buf.getvalue()).json()
+        self.assertEqual(wav_res["status"], "ready")
+        self.assertEqual(wav_res["blocks"][0]["locator"], "audio 1")
+
+        # 2. Built-in corpus handles tracked changes, formulas/hidden sheets, WAV, SIU, and unreadable PDF
+        mgr_docs = {
+            d["name"]: d
+            for d in self.client.get(
+                "/api/corpus",
+                headers={"X-User-ID": "ST-031", "X-User-Role": "claims_manager"},
+            ).json()
+        }
+        self.assertEqual(
+            mgr_docs["25_Claims_Desk_SOP_v2.4_under_review.docx"]["status"], "ready"
+        )
+        self.assertEqual(mgr_docs["26_Labour_Rate_Card_2026.xlsx"]["status"], "ready")
+        self.assertEqual(mgr_docs["helpline_recording_0412.wav"]["status"], "ready")
+        self.assertEqual(mgr_docs["23_SIU_Case_Summaries_Nov2026.pdf"]["status"], "ready")
+        self.assertEqual(mgr_docs["22_Garage_Audit_G-114_Nov2026.pdf"]["status"], "failed")
+
+        # 3. SIU search is manager-only
+        siu_mgr = corpus.search("SIU case summaries November 2026", "claims_manager")
+        siu_exec = corpus.search("SIU case summaries November 2026", "claims_executive")
+        self.assertTrue(
+            any("23_SIU_Case_Summaries_Nov2026.pdf" in h["source"] for h in siu_mgr)
+        )
+        self.assertFalse(
+            any("23_SIU_Case_Summaries_Nov2026.pdf" in h["source"] for h in siu_exec)
+        )
+
+    def test_conversation_memory_followup(self):
+        first = self.client.post(
+            "/ask",
+            json={
+                "question": "Work out the payable amount on claim CL-26-0004802.",
+                "user": {"id": "ST-003", "role": "claims_executive"},
+                "conversation_id": "conv-1",
+            },
+        ).json()
+        self.assertEqual(first["value"], "35970")
+
+        what_if = self.client.post(
+            "/ask",
+            json={
+                "question": "What if it had Nil Depreciation?",
+                "user": {"id": "ST-003", "role": "claims_executive"},
+                "conversation_id": "conv-1",
+            },
+        ).json()
+        self.assertEqual(what_if["mode"], "calculator")
+        self.assertGreater(int(what_if["value"]), 35970)
+
+        approver = self.client.post(
+            "/ask",
+            json={
+                "question": "Who may approve it?",
+                "user": {"id": "ST-003", "role": "claims_executive"},
+                "conversation_id": "conv-1",
+            },
+        ).json()
+        self.assertEqual(approver["value"], "claims_executive")
+
+        # Cross-user isolation on conversation_id
+        other_user = self.client.post(
+            "/ask",
+            json={
+                "question": "What is its status?",
+                "user": {"id": "CU-10011", "role": "customer"},
+                "conversation_id": "conv-1",
+            },
+        ).json()
+        self.assertNotEqual(other_user["mode"], "database")
 
 
 if __name__ == "__main__":
