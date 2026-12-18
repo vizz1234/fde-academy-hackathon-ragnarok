@@ -103,6 +103,8 @@ def _post_chat(
         "Authorization": f"Bearer {api_key or 'none'}",
         "HTTP-Referer": "https://lanesure-claims.local",
         "X-Title": "LaneSure-RAGnarok",
+        # Groq's Cloudflare front blocks urllib's default "Python-urllib" agent (HTTP 403, error code 1010)
+        "User-Agent": "LaneSure-RAGnarok/1.0",
     }
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=timeout) as resp:
