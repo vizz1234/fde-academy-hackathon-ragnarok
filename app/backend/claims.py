@@ -1,23 +1,12 @@
 """Safe, parameterized, read-only database services with role-based access control."""
 
 import re
-import sqlite3
-from contextlib import contextmanager
 
-from .config import DATA_DIR
+from . import db
 
 
-@contextmanager
 def _connect():
-    path = DATA_DIR / "database" / "lanesure_claims.db"
-    if not path.exists():
-        raise ValueError("Claims database is unavailable.")
-    db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
-    db.row_factory = sqlite3.Row
-    try:
-        yield db
-    finally:
-        db.close()
+    return db.claims_connection()
 
 
 def _mask_last4(value: str | None) -> str | None:

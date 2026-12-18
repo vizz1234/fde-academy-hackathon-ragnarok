@@ -35,6 +35,7 @@ export type CorpusDocument = {
   message: string;
 };
 export type DataTable = { name: string; columns: string[] };
+export type DataSource = "neon" | "sqlite";
 export type DataPage = {
   table: string;
   columns: string[];
@@ -43,6 +44,7 @@ export type DataPage = {
   limit: number;
   total: number;
   has_more: boolean;
+  source?: DataSource;
 };
 export const identities: Identity[] = [
   { id: "CU-11738", role: "customer", label: "Customer · CU-11738" },

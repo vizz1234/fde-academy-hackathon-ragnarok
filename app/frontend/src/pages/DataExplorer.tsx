@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, Database, Download, RefreshCw } from "lucide-react";
 import { api } from "../api";
-import type { DataPage, DataTable, Identity } from "../types";
+import type { DataPage, DataSource, DataTable, Identity } from "../types";
 
 export function DataExplorer({ user }: { user: Identity }) {
   const [tables, setTables] = useState<DataTable[]>([]);
   const [selected, setSelected] = useState("");
   const [data, setData] = useState<DataPage | null>(null);
+  const [source, setSource] = useState<DataSource | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -16,15 +17,18 @@ export function DataExplorer({ user }: { user: Identity }) {
     setLoading(true);
     setError("");
     try {
-      const result = await api<{ tables: DataTable[] }>("/api/data/tables", {
-        headers,
-      });
+      const result = await api<{ tables: DataTable[]; source?: DataSource }>(
+        "/api/data/tables",
+        { headers },
+      );
       setTables(result.tables);
+      if (result.source) setSource(result.source);
       setSelected((current) => current || result.tables[0]?.name || "");
     } catch (e) {
       setError((e as Error).message);
       setTables([]);
       setData(null);
+      setSource(null);
     } finally {
       setLoading(false);
     }
@@ -40,6 +44,7 @@ export function DataExplorer({ user }: { user: Identity }) {
         `/api/data/${table}?offset=${offset}&limit=100`,
         { headers },
       );
+      if (next.source) setSource(next.source);
       setData((current) =>
         append && current
           ? { ...next, rows: [...current.rows, ...next.rows] }
@@ -80,21 +85,42 @@ export function DataExplorer({ user }: { user: Identity }) {
     URL.revokeObjectURL(url);
   }
 
+  const activeSource = data?.source ?? source;
+
   return (
     <div className="data-page">
       <div className="page-top">
         <div>
           <h1>Data explorer</h1>
-          <p>Inspect read-only SQLite claims records (staff identities only).</p>
+          <p>
+            Inspect read-only claims records from Neon PostgreSQL when online,
+            with local SQLite fallback.
+          </p>
         </div>
-        <button
-          className="secondary"
-          disabled={!selected || loading}
-          onClick={() => void loadPage(selected)}
-        >
-          <RefreshCw size={16} />
-          <span>Refresh</span>
-        </button>
+        <div className="data-head-actions">
+          {activeSource && (
+            <span
+              className={`db-status ${activeSource === "neon" ? "live" : "fallback"}`}
+              aria-live="polite"
+            >
+              <i
+                className={`led-dot ${activeSource === "neon" ? "live" : "offline"}`}
+                aria-hidden="true"
+              />
+              {activeSource === "neon"
+                ? "Live · Neon DB"
+                : "Fallback · Local SQLite"}
+            </span>
+          )}
+          <button
+            className="secondary"
+            disabled={!selected || loading}
+            onClick={() => void loadPage(selected)}
+          >
+            <RefreshCw size={16} />
+            <span>Refresh</span>
+          </button>
+        </div>
       </div>
 
       <div className="data-toolbar">
