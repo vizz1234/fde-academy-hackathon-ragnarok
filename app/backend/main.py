@@ -1,4 +1,5 @@
 import logging
+import os
 import re
 import sqlite3
 import unicodedata
@@ -507,6 +508,27 @@ async def ask(req: Ask):
         raise HTTPException(422, "Enter a question.")
     if (req.user.role == "customer") != req.user.id.startswith("CU-"):
         raise HTTPException(400, "The demo user ID and role do not match.")
+    # Delegate to our full Dual-Architecture RAG engine ONLY when `RAG_API_URL` is explicitly configured
+    # (e.g. `RAG_API_URL=local` or `RAG_API_URL=http://127.0.0.1:8000/api/rag/ask` in Cloud Run / .env),
+    # keeping offline excerpt unit tests (`RAG_URL == ""`) 100% deterministic!
+    if RAG_URL and not req.document_ids:
+        target = RAG_URL.strip()
+        if target.lower() in ("local", "inprocess", "internal") or "/api/rag/ask" in target:
+            try:
+                rag_reply = await rag.answer(req, [], target_url="local")
+                if not rag_reply.refused:
+                    await run_in_threadpool(
+                        memory.record_turn,
+                        req.conversation_id,
+                        req.user.id,
+                        question,
+                        rag_reply.answer,
+                        None,
+                    )
+                return rag_reply
+            except Exception:
+                log.exception("In-process RAG engine failed; falling back to workspace handler.")
+
     if re.search(
         r"\b(delete|update|modify|insert|execute|consumer court|legal advice)\b",
         question,
@@ -585,6 +607,37 @@ async def ask(req: Ask):
         evidence=evidence,
         mode="excerpts",
     )
+
+
+@app.post("/api/rag/ask")
+async def internal_rag_endpoint(payload: dict, x_retrieval_mode: str | None = Header(default=None)):
+    """Built-in HTTP RAG endpoint so `RAG_API_URL=http://127.0.0.1:8000/api/rag/ask` works inside a single container!"""
+    import sys as _sys
+    app_dir_str = str(APP_DIR)
+    if app_dir_str not in _sys.path:
+        _sys.path.insert(0, app_dir_str)
+    import app as rag_engine
+
+    ask_obj = rag_engine.Ask(
+        question=payload["question"],
+        user=rag_engine.User(**payload["user"]),
+        conversation_id=payload.get("conversation_id"),
+        evidence=payload.get("evidence"),
+        scope=payload.get("scope"),
+        instructions=payload.get("instructions"),
+    )
+    return await run_in_threadpool(rag_engine.ask, ask_obj, x_retrieval_mode)
+
+
+# Also mount Voice AI (/voice, /voice/stt, /voice/tts, /voice/ask) on the React Workspace server!
+_REPO_ROOT = str(APP_DIR.parent)
+if _REPO_ROOT not in __import__("sys").path:
+    __import__("sys").path.insert(0, _REPO_ROOT)
+try:
+    from voice_ai.router import router as _voice_router
+    app.include_router(_voice_router)
+except Exception:
+    pass
 
 
 DIST = APP_DIR / "frontend" / "dist"

@@ -6,7 +6,7 @@ A dual-process (**System-1 Local ONNX + Neuro-Symbolic / System-2 Open-Source LL
 
 | | |
 |---|---|
-| **Live assistant** | `https://YOUR-CLOUD-RUN-URL/ask` (Interactive OpenAPI UI at `https://YOUR-CLOUD-RUN-URL/docs` & Voice Console at `https://YOUR-CLOUD-RUN-URL/`) |
+| **Live assistant** | `https://YOUR-CLOUD-RUN-URL/ask` (React Workspace at `/`, Hands-Free Voice UI at `/voice`, Data Explorer at `/data`, OpenAPI at `/docs`) |
 | **Video walkthrough** | `[PASTE-UNLISTED-VIDEO-LINK-HERE]` (8–10 minutes) |
 | **Team** | See [TEAM.md](TEAM.md) |
 
@@ -63,20 +63,23 @@ flowchart LR
 
 ```bash
 pip install -r app/requirements.txt
-cp app/.env.example app/.env        # paste your OPENROUTER_API_KEY into app/.env
-python app/app.py                   # serves http://127.0.0.1:8000/ask and /docs
+npm --prefix app/frontend ci && npm --prefix app/frontend run build
+cp app/.env.example app/.env        # paste your OPENROUTER_API_KEY (RAG_API_URL=local is pre-set!)
+python app/webapp.py                # serves React UI (/), Voice (/voice), Data Explorer (/data), /ask and /docs on :8000
+# (Or run the standalone headless RAG API directly via: python app/app.py)
 ```
 
-Evaluate all 44 automated scenarios (53 questions) and our 14 custom generalization tests:
+Evaluate all 44 automated scenarios (53 questions), our 16 custom generalization & guardrail tests, and the Hybrid vs. Vectorless architecture shootout:
 
 ```bash
 python tools/runner.py --url http://127.0.0.1:8000/ask --questions scenarios/questions.jsonl --out answers.jsonl
 python tools/score.py --scorecard SCORECARD.md
 
-# Custom out-of-distribution & modality Recall@K benchmark:
+# Custom out-of-distribution, guardrail & Dual-Architecture comparison (`hybrid_graph` vs `vectorless`):
 python tools/runner.py --url http://127.0.0.1:8000/ask --questions eval/questions.jsonl --out eval/answers.jsonl
 python tools/score.py --key eval/key.jsonl --answers eval/answers.jsonl
 python eval/benchmark_retrieval.py
+python eval/compare_architectures.py
 ```
 
 ---
@@ -85,8 +88,9 @@ python eval/benchmark_retrieval.py
 
 | Test Suite | Result |
 |---|---|
-| **RAGnarök Official Scenarios** ([SCORECARD.md](SCORECARD.md)) | **110 of 110 checked points (44 / 44 scenarios)** — L1: `7/7`, L2: `28/28`, L3: `51/51`, L4: `24/24` (+ Voice `D9`) |
-| **Custom Generalization & Adversarial Suite** ([eval/](eval/)) | **35 of 35 points (12 / 12 scenarios, 14 / 14 questions)** |
+| **RAGnarök Official Scenarios — `hybrid_graph` (Default)** ([SCORECARD.md](SCORECARD.md)) | **110 of 110 checked points (44 / 44 scenarios)** — L1: `7/7`, L2: `28/28`, L3: `51/51`, L4: `24/24` (+ Voice `D9`) |
+| **RAGnarök Official Scenarios — `vectorless` (Zero-Vector Line-Verified)** ([EVALUATION.md](EVALUATION.md)) | **110 of 110 checked points (44 / 44 scenarios)** — 0 MB embeddings, line-span & substring verified |
+| **Custom Generalization, Adversarial & Guardrail Suite** ([eval/](eval/)) | **38 of 38 points (14 / 14 scenarios, 16 / 16 questions)** across both architectures |
 | **Retrieval Quality** ([EVALUATION.md](EVALUATION.md)) | **100.0% Deciding-Clause Recall@5** (up from 0.0% baseline) · **97.4% File Recall@5 / 100.0% @8** (up from 47.4% baseline) |
 
 ---

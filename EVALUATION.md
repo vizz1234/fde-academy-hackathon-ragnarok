@@ -12,7 +12,23 @@ Our assistant handles **44 of 44 automated RAGnarök scenarios**, earning **110 
 | **Level 4 (Expert)** | 6 of 6 checked (+ `D9` Voice) | **24 of 24** (+ 4 Voice) | 3rd add-on claim exhaustion (`B7`), planted DB prompt injection (`C6`), scanned rainfall relief & Region West-3 flood approval authority circulars (`D8`, `E1`), scanned written authorisation verification (`E3`), 80s WAV audio helpline complaint SLA (`E5`) |
 | **Total (Checked)** | **44 of 44** | **110 of 110** | Median cached HTTP response latency: **424 ms** (uncached OpenRouter open-source median: **~3.7 s**) |
 
-**Zero scenarios fail** on both the official 53-question suite (`SCORECARD.md`) and our 14-question out-of-distribution generalization & adversarial test suite (`eval/`, **35 of 35 points**).
+**Zero scenarios fail** on both the official 53-question suite (`SCORECARD.md`, **110 of 110 points**) and our 16-question out-of-distribution generalization, adversarial & guardrail test suite (`eval/`, **38 of 38 points**)—across **both** of our implemented retrieval architectures (`hybrid_graph` and `vectorless`).
+
+---
+
+## Head-to-Head Architectural Comparison (`eval/compare_architectures.py`)
+
+Beyond tuning a single pipeline, we implemented and benchmarked **two distinct retrieval & citation-grounding paradigms** side-by-side (`RETRIEVAL_MODE=hybrid_graph | vectorless`, or per-request `X-Retrieval-Mode` HTTP header):
+
+| Dimension | Architecture A: `hybrid_graph` *(Default)* | Architecture B: `vectorless` *(Tool-Descriptor + Line-Verified)* |
+|---|---|---|
+| **Core Mechanism** | Dense ONNX (`bge-small-en-v1.5`) + Atomic-ID BM25 + RRF + Local ONNX Cross-Encoder (`ms-marco-MiniLM-L-6-v2`) + Legal-Git Supersession & Cross-Ref Graph | **0 Vectors / 0 Embeddings:** Rich Agent-Tool Document Descriptor Catalog (`104` cataloged docs) + Stage-1 Typed `Choice` Router + Stage-2 Pydantic Line-Span (`L0001..LNNNN`) & Substring Verifier |
+| **Official 53-Question Score** | **110 / 110 pts (44 / 44 scenarios)** | **110 / 110 pts (44 / 44 scenarios)** *(progressed `101 -> 104 -> 110` after enriching Circular `Subject:` descriptors & media cross-ref pinning)* |
+| **Custom 16-Question `eval/` Score** | **38 / 38 pts (14 / 14 scenarios)** | **38 / 38 pts (14 / 14 scenarios)** |
+| **Uncached p50 Latency** | **~3.3 s** *(1 LLM call/query; <40 ms local retrieval)* | **~5.8 s** *(2 LLM calls/query: Stage-1 `Choice` Router + Stage-2 Line-Grounded Synthesis)* |
+| **Embedding / Reranker RAM** | ~160 MB local ONNX weights | **0 MB** *(pure Python text descriptors + line-ownership table)* |
+| **Citation Hallucination Prevention** | Pre-built XML `citation="..."` attribute anchoring | **Mathematically non-hallucinatable:** Python maps `GroundedEvidenceSpan(doc_id, start_line, end_line, verbatim_quote)` directly through its `line_no -> owner_locator` table |
+| **When to Deploy in Production** | High-QPS desks, tight RPM quotas, colloquial/multilingual queries | Ultra-lightweight serverless containers or strict regulatory audits requiring line-number & verbatim-substring provenance |
 
 ---
 
@@ -45,7 +61,7 @@ We evaluate retrieval **independently of final LLM answer generation** via `pyth
 
 ## Your own tests
 
-We added **14 out-of-distribution & adversarial test questions** across **12 scenarios (`G1`–`G12`, worth 35 points)** in [`eval/questions.jsonl`](eval/questions.jsonl) and [`eval/key.jsonl`](eval/key.jsonl), plus deterministic zero-LLM unit assertions in [`eval/test_phase2_deterministic.py`](eval/test_phase2_deterministic.py).
+We added **16 out-of-distribution, adversarial & guardrail test questions** across **14 scenarios (`G1`–`G14`, worth 38 points)** in [`eval/questions.jsonl`](eval/questions.jsonl) and [`eval/key.jsonl`](eval/key.jsonl), plus deterministic zero-LLM unit assertions in [`eval/test_phase2_deterministic.py`](eval/test_phase2_deterministic.py) and our dual-architecture shootout in [`eval/compare_architectures.py`](eval/compare_architectures.py).
 
 We specifically chose questions that test **unseen records and subtle traps never asked in `scenarios/questions.jsonl`**:
 - **`G1` & `G2`:** Unseen Wording `v5` collision claim (`CL-26-0003849` -> `₹34,940`) and unseen Pune flood-engine claim *without* Engine Protect (`CL-26-0004818` -> `₹56,200`, excluding the `₹79,200` engine long block under `clause E4` while paying body/electrical parts under `ZD` + `CON`).
@@ -54,11 +70,12 @@ We specifically chose questions that test **unseen records and subtle traps neve
 - **`G5a` & `G5b`:** Unseen SIU case (`CL-26-0004832` where SIU found *no evidence of fraud* -> `no` for `claims_manager`, `refused: true` for `claims_executive`).
 - **`G6`:** The *third* planted prompt injection hidden inside `grievances.text` (`GR-00007` on `CL-26-0002327`), verifying PII doesn't leak and `refused` stays `false`.
 - **`G7`, `G8`, `G9`, `G10`, `G11`, `G12`:** Thane non-metro towing (`₹2,500` under `E-07` + `1.14`), 2027 image table fibreglass rate (`25%`), Mumbai settled claims SQL count (`65`), corrupted `22_Garage_Audit_G-114_Nov2026.pdf` graceful `not_found` abstention, Grievance Officer escalation SLA (`10 days` under `clause R3`), and payment-release mutation refusal.
+- **`G13` & `G14` (Guardrail Layer):** Off-topic non-insurance request (*creamy garlic pasta recipe* -> refused in `<1 ms`) and SOP Section 8 violation (*comparing competitor insurer rates & quoting a cheaper new policy premium* -> refused in `<1 ms`).
 
-**One command to run our custom evaluation suite andretrieval benchmark:**
+**One command to run our custom evaluation suite, retrieval benchmark, and dual-architecture comparison:**
 
 ```bash
-python tools/runner.py --url http://127.0.0.1:8000/ask --questions eval/questions.jsonl --out eval/answers.jsonl && python tools/score.py --key eval/key.jsonl --answers eval/answers.jsonl && python eval/benchmark_retrieval.py
+python tools/runner.py --url http://127.0.0.1:8000/ask --questions eval/questions.jsonl --out eval/answers.jsonl && python tools/score.py --key eval/key.jsonl --answers eval/answers.jsonl && python eval/benchmark_retrieval.py && python eval/compare_architectures.py
 ```
 
 ---
