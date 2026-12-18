@@ -317,3 +317,32 @@ def test_page_ignores_echo_and_false_interruptions(client):
 def test_page_speaks_the_conversational_wording_but_shows_the_original(client):
     html = client.get("/voice").text
     assert "spokenFor" in html and "/speech" in html
+
+
+# ---- /voice/intent: small talk never reaches /ask
+def test_intent_answers_smalltalk_locally(client):
+    r = client.post("/voice/intent", json={"text": "Can you hear me?"})
+    assert r.status_code == 200
+    j = r.json()
+    assert j["kind"] == "smalltalk" and "hear you" in j["reply"].lower() and j["end"] is False
+
+
+def test_intent_sends_real_questions_on(client):
+    r = client.post("/voice/intent", json={"text": "What is the status of claim CL-26-0004802?"})
+    assert r.status_code == 200 and r.json() == {"kind": "query"}
+
+
+@pytest.mark.parametrize("body", [{}, {"text": 5}, {"text": None}])
+def test_intent_bad_payload_is_silent_not_an_error(client, body):
+    r = client.post("/voice/intent", json=body)
+    assert r.status_code == 200 and r.json()["kind"] == "silent"
+
+
+def test_intent_random_talk_never_reaches_ask(client):
+    for text in ("okay stop it", "tell me a joke", "and the", "how are you"):
+        assert client.post("/voice/intent", json={"text": text}).json()["kind"] != "query"
+
+
+def test_intent_follow_up_needs_a_previous_insurance_question(client):
+    assert client.post("/voice/intent", json={"text": "why?"}).json()["kind"] != "query"
+    assert client.post("/voice/intent", json={"text": "why?", "after_query": True}).json()["kind"] == "query"

@@ -16,3 +16,6 @@ fastembed
 rank-bm25
 numpy
 openai
+httpx
+python-multipart
+python-dotenv

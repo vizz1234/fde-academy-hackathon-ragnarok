@@ -19,6 +19,27 @@ app = FastAPI(title="LaneSure Workspace", version="1.0.0")
 log = logging.getLogger(__name__)
 
 
+def _mount_voice():
+    """Optional voice layer (voice_ai/). A failure here must never stop the core app from starting."""
+    try:
+        import os
+        import sys
+
+        root = str(APP_DIR.parent)
+        if root not in sys.path:
+            sys.path.append(root)
+        from voice_ai.router import router as voice_router
+
+        # Same process: /voice/ask forwards to this app's own /ask unless ASK_URL is set explicitly.
+        os.environ.setdefault("ASK_URL", f"http://127.0.0.1:{os.getenv('PORT', '8000')}/ask")
+        app.include_router(voice_router)
+    except Exception as e:  # ImportError (missing deps) or anything else: run without voice
+        log.warning("voice layer not mounted: %s", type(e).__name__)
+
+
+_mount_voice()
+
+
 def identity(x_user_id: str = Header(default="CU-11738")):
     if not re.fullmatch(r"(CU|ST)-[0-9]{3,10}", x_user_id):
         raise HTTPException(400, "Select a valid demo identity.")
