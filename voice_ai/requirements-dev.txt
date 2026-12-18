@@ -1,0 +1,6 @@
+pytest
+pytest-asyncio
+respx
+httpx
+fastapi
+python-multipart

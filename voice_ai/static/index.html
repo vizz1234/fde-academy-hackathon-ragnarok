@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LaneSure claims desk · voice</title>
+<style>
+  :root { --bg:#0f1720; --card:#17212c; --ink:#e8eef4; --mute:#93a4b5; --acc:#3ea6ff; --ok:#3ecf8e; --bad:#ff6b6b; --line:#263341; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.5 system-ui,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:820px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:20px; margin:0 0 4px; } .sub { color:var(--mute); margin:0 0 20px; font-size:14px; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:16px; }
+  label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--mute); flex:1; min-width:170px; }
+  select,input,textarea,button { font:inherit; color:var(--ink); background:var(--card); border:1px solid var(--line); border-radius:8px; padding:9px 10px; }
+  .stage { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:20px; text-align:center; }
+  #mic { width:96px; height:96px; border-radius:50%; border:0; background:var(--acc); color:#05121d; font-size:34px; cursor:pointer; }
+  #mic[aria-pressed="true"] { background:var(--bad); animation:pulse 1.2s infinite; }
+  @keyframes pulse { 50% { box-shadow:0 0 0 14px rgba(255,107,107,.18); } }
+  #status { margin:12px 0 0; color:var(--mute); min-height:1.5em; }
+  .ask { display:flex; gap:8px; margin-top:14px; } .ask input { flex:1; } .ask button { cursor:pointer; background:var(--acc); color:#05121d; border:0; font-weight:600; }
+  .ask button:disabled { opacity:.5; cursor:wait; }
+  label.auto { flex-direction:row; align-items:center; justify-content:center; gap:8px; margin-top:10px; } label.auto input { width:auto; }
+  .answer { margin-top:18px; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px; display:none; }
+  .badge { display:inline-block; padding:2px 10px; border-radius:999px; font-size:12px; font-weight:600; margin-right:8px; }
+  .badge.ok { background:rgba(62,207,142,.15); color:var(--ok); } .badge.no { background:rgba(255,107,107,.15); color:var(--bad); }
+  .value { font-size:28px; font-weight:700; margin:8px 0; } #answerText { white-space:pre-wrap; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--mute); margin:16px 0 6px; }
+  ul { margin:0; padding-left:18px; } li { margin:2px 0; font-family:ui-monospace,Consolas,monospace; font-size:13px; }
+  .heard { color:var(--mute); font-size:14px; margin-bottom:10px; } .tools { display:flex; gap:8px; margin-top:12px; } .tools button { cursor:pointer; }
+</style>
+</head>
+<body>
+<main>
+  <h1>LaneSure claims desk · voice</h1>
+  <p class="sub">Press the microphone, ask your question, check the text, then press Ask. Sources stay on screen.</p>
+
+  <div class="row">
+    <label>Who is asking
+      <select id="who" aria-label="Who is asking">
+        <option value="CU-10421|customer">Customer · CU-10421</option>
+        <option value="ST-003|claims_executive" selected>Claims executive · ST-003</option>
+        <option value="ST-031|claims_manager">Claims manager · ST-031</option>
+      </select>
+    </label>
+    <label>Spoken reply language
+      <select id="lang" aria-label="Spoken reply language">
+        <option value="auto" selected>Match the answer</option>
+        <option value="en-IN">English (India)</option>
+        <option value="hi-IN">Hindi</option>
+      </select>
+    </label>
+    <label>Spoken reply
+      <select id="speak" aria-label="Spoken reply on or off"><option value="on">On</option><option value="off">Off</option></select>
+    </label>
+  </div>
+
+  <div class="stage">
+    <button id="mic" type="button" aria-pressed="false" aria-label="Record your question. Press again to stop.">🎙</button>
+    <p id="status" role="status" aria-live="polite">Ready.</p>
+    <form class="ask" id="typed">
+      <input id="q" aria-label="Your question (editable)" placeholder="Speak, or type your question here" autocomplete="off">
+      <button type="submit" id="askBtn">Ask</button>
+    </form>
+    <label class="auto"><input type="checkbox" id="auto"> Ask automatically after I speak</label>
+  </div>
+
+  <section class="answer" id="answer" aria-live="polite" aria-label="Answer">
+    <div class="heard" id="sent"></div>
+    <span class="badge" id="badge"></span>
+    <div class="value" id="value"></div>
+    <div id="answerText"></div>
+    <h2>Sources</h2>
+    <ul id="sources"></ul>
+    <div class="tools"><button id="replay" type="button" aria-label="Replay the spoken answer">Replay</button><button id="stop" type="button" aria-label="Stop speaking">Stop</button></div>
+  </section>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const MAX_RECORD_MS = 28000;   // Sarvam REST limit is 30 s
+  const MIN_RECORD_MS = 400;
+  // Works under any path prefix: the page is served at <prefix>/voice and the API lives under it.
+  const BASE = location.pathname.replace(/\/+$/, "");
+  const newConversation = () => "voice-" + Math.random().toString(36).slice(2, 10);
+  let conversationId = newConversation();
+  let recorder = null, stream = null, chunks = [], starting = false, stopTimer = null, startedAt = 0;
+  let audioEl = null, audioUrl = null, lastAnswer = "", lastRes = null, token = 0;
+  const hasSpeech = "speechSynthesis" in window;
+
+  const setStatus = t => { $("status").textContent = t; };
+  const errText = async r => { try { const j = await r.json(); return typeof j.detail === "string" ? j.detail : String(r.status); } catch (_) { return String(r.status); } };
+
+  // ---- speech in -------------------------------------------------------
+  const EXT = [["webm", "webm"], ["ogg", "ogg"], ["mp4", "mp4"], ["mpeg", "mp3"], ["wav", "wav"]];
+  const extFor = m => { m = (m || "").toLowerCase(); const hit = EXT.find(e => m.includes(e[0])); return hit ? hit[1] : "webm"; };
+
+  function releaseStream() { if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; } }
+  function setRecording(on) { $("mic").setAttribute("aria-pressed", on ? "true" : "false"); }
+
+  async function toggleMic() {
+    if (starting) return;                                   // double-click while permission is pending
+    if (recorder && recorder.state === "recording") { recorder.stop(); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
+      setStatus("This browser cannot record audio. Type your question instead."); $("q").focus(); return;
+    }
+    starting = true;
+    stopSpeaking();
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      recorder = rec; chunks = [];
+      rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+      rec.onstop = async () => {
+        clearTimeout(stopTimer);
+        releaseStream(); setRecording(false);
+        const dur = Date.now() - startedAt;
+        const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
+        recorder = null;
+        if (dur < MIN_RECORD_MS || !blob.size) { setStatus("I heard nothing. Try again or type your question."); return; }
+        await transcribe(blob, extFor(rec.mimeType));
+      };
+      startedAt = Date.now();
+      rec.start();
+      setRecording(true);
+      setStatus("Listening… press again when you finish (it stops by itself at 28 seconds).");
+      stopTimer = setTimeout(() => { if (rec.state === "recording") rec.stop(); }, MAX_RECORD_MS);
+    } catch (e) {
+      releaseStream(); setRecording(false); recorder = null;
+      const n = e && e.name;
+      setStatus(n === "NotAllowedError" ? "Microphone permission was denied. Type your question instead."
+        : n === "NotFoundError" ? "No microphone found. Type your question instead."
+        : "Microphone unavailable. Type your question instead.");
+      $("q").focus();
+    } finally { starting = false; }
+  }
+
+  async function transcribe(blob, ext) {
+    const my = ++token;
+    setStatus("Transcribing…");
+    const form = new FormData();
+    form.append("audio", blob, "speech." + ext);
+    form.append("language", "");   // auto-detect: the Sarvam codemix model handles Hindi-English mixing
+    try {
+      const r = await fetch(BASE + "/stt", { method: "POST", body: form });
+      if (!r.ok) throw new Error(await errText(r));
+      const { text } = await r.json();
+      if (my !== token) return;
+      if (!text) { setStatus("I heard nothing. Try again or type your question."); return; }
+      $("q").value = text;
+      if ($("auto").checked) { await ask(text); }
+      else { setStatus("Check the text above (fix any wrong ID), then press Ask."); $("q").focus(); }
+    } catch (e) {
+      if (my === token) setStatus("Speech recognition failed (" + e.message + "). You can type instead.");
+    }
+  }
+
+  // ---- the single /ask endpoint (through the voice proxy) -------------------
+  async function ask(question) {
+    const [id, role] = $("who").value.split("|");
+    const my = ++token;
+    stopSpeaking();
+    setStatus("Asking the assistant…");
+    $("askBtn").disabled = true;
+    try {
+      const r = await fetch(BASE + "/ask", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question, user: { id, role }, conversation_id: conversationId }),
+      });
+      if (!r.ok) throw new Error(await errText(r));
+      const res = await r.json();
+      if (my !== token) return;                              // identity changed or a newer request started
+      show(question, res);
+      setStatus("Done.");
+      if ($("speak").value === "on") await speak(lastAnswer, res, my);
+    } catch (e) {
+      if (my === token) setStatus("The assistant did not answer: " + e.message);
+    } finally { $("askBtn").disabled = false; }
+  }
+
+  // ---- show on screen (textContent only), then speak ------------------------
+  function show(question, res) {
+    $("answer").style.display = "block";
+    $("sent").textContent = "Question sent: " + question;
+    const refused = !!res.refused;
+    $("badge").textContent = refused ? "Declined" : "Answered";
+    $("badge").className = "badge " + (refused ? "no" : "ok");
+    const v = res.value;
+    $("value").textContent = v === null || v === undefined ? "" : v === "not_found" ? "Not found in LaneSure data (not_found)" : String(v);
+    $("value").style.display = $("value").textContent ? "block" : "none";
+    $("answerText").textContent = res.answer || "";
+    const ul = $("sources"); ul.replaceChildren();
+    (Array.isArray(res.sources) ? res.sources : []).forEach(s => { const li = document.createElement("li"); li.textContent = String(s); ul.appendChild(li); });
+    lastAnswer = res.answer || "";
+    lastRes = res;
+  }
+
+  function langFor(text) {
+    const sel = $("lang").value;
+    if (sel !== "auto") return sel;
+    return /[\u0900-\u097F]/.test(text) ? "hi-IN" : "en-IN";
+  }
+
+  function stopSpeaking() {
+    if (audioEl) { audioEl.pause(); audioEl = null; }
+    if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; }
+    if (hasSpeech) speechSynthesis.cancel();
+  }
+
+  async function speak(text, res, my) {
+    if (!text && res) {
+      if (res.refused) text = "I cannot help with that request.";
+      else if (res.value === "not_found") text = "I could not find this in LaneSure's data.";
+    }
+    if (!text) return;
+    stopSpeaking();
+    const lang = langFor(text);
+    try {
+      const r = await fetch(BASE + "/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, lang }) });
+      if (!r.ok) throw new Error("tts " + r.status);
+      const blob = await r.blob();
+      if (my !== token) return;
+      audioUrl = URL.createObjectURL(blob);
+      audioEl = new Audio(audioUrl);
+      audioEl.onended = () => setStatus("Done.");
+      setStatus("Speaking…");
+      await audioEl.play();
+    } catch (e) {
+      if (my === token) await browserSpeak(text, lang, my);
+    }
+  }
+
+  async function browserSpeak(text, lang, my) {
+    if (!hasSpeech) { setStatus("Spoken reply unavailable. The answer is on screen."); return; }
+    let speech = "";
+    try {
+      const r = await fetch(BASE + "/speakable", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, lang }) });
+      if (r.ok) speech = (await r.json()).speech || "";
+    } catch (_) { /* server gone: stay silent rather than read unscrubbed text */ }
+    if (!speech || my !== token) return;
+    const u = new SpeechSynthesisUtterance(speech);
+    u.lang = lang;
+    const voices = speechSynthesis.getVoices();
+    const v = voices.find(x => x.lang === lang) || voices.find(x => x.lang.startsWith(lang.slice(0, 2)));
+    if (v) u.voice = v;
+    u.onstart = () => setStatus("Speaking…");
+    u.onend = () => setStatus("Done.");
+    speechSynthesis.speak(u);
+  }
+
+  // ---- identity change: never show a previous role's answer ------------------
+  function resetConversation() {
+    token++;
+    conversationId = newConversation();
+    stopSpeaking();
+    if (recorder && recorder.state === "recording") { recorder.onstop = null; clearTimeout(stopTimer); recorder.stop(); releaseStream(); setRecording(false); recorder = null; }
+    lastAnswer = ""; lastRes = null;
+    $("answer").style.display = "none";
+    ["sent", "value", "answerText", "badge"].forEach(id => { $(id).textContent = ""; });
+    $("sources").replaceChildren();
+    $("q").value = "";
+    setStatus("Ready.");
+  }
+
+  $("mic").addEventListener("click", toggleMic);
+  $("who").addEventListener("change", resetConversation);
+  $("typed").addEventListener("submit", e => { e.preventDefault(); const q = $("q").value.trim(); if (q) ask(q); });
+  $("replay").addEventListener("click", () => { const my = ++token; speak(lastAnswer, lastRes, my); });
+  $("stop").addEventListener("click", stopSpeaking);
+})();
+</script>
+</body>
+</html>
