@@ -7,6 +7,7 @@ from helpers import ASK, SECRET_KEYS  # noqa
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
+    monkeypatch.setenv("VOICE_RATE_LIMIT", "0")   # most tests make hundreds of calls; test_ratelimit.py turns it on
     for k in ("SARVAM_API_KEY", "GROQ_API_KEY"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("ASK_URL", ASK)

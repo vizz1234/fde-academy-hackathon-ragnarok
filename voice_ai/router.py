@@ -19,15 +19,16 @@ import re
 from pathlib import Path
 
 import httpx
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from voice_ai import conversation, engines, gate_llm, smalltalk
+from voice_ai.ratelimit import rate_limit
 from voice_ai.speech_text import sources_for_screen, to_speakable
 from voice_ai.transcript import normalise_transcript
 
 log = logging.getLogger("voice_ai.router")
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(rate_limit)])
 HERE = Path(__file__).parent
 DEFAULT_ASK_URL = "http://127.0.0.1:8000/ask"
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
