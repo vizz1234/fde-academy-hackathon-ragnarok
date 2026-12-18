@@ -26,6 +26,9 @@ class Pcm16 extends AudioWorkletProcessor {
     this.ratio = sampleRate / 16000;
     this.out = new Int16Array(1600);
     this.n = 0;
+    this.port.onmessage = (e) => {
+      if (e.data === "flush" && this.n > 0) { this.port.postMessage(this.out.slice(0, this.n).buffer); this.n = 0; }
+    };
   }
   process(inputs) {
     const ch = inputs[0] && inputs[0][0];
@@ -48,6 +51,7 @@ registerProcessor("pcm16", Pcm16);
 
 const OPEN_TIMEOUT_MS = 5000;
 const STOP_TIMEOUT_MS = 5000;
+const FLUSH_MS = 150; // time given to the worklet to hand over its last partial frame on stop
 const MAX_QUEUED_FRAMES = 40; // 4 s of audio kept while the socket is still opening
 
 /** Opens the socket and the audio pipe. Rejects if the live path cannot start (the caller then falls back). */
@@ -95,6 +99,8 @@ export async function openStream(
     ev.onEnd(reason);
   };
 
+  let dead = false; // the open failed or was cancelled: a late worklet load must not build the audio pipe
+  let workletReady!: Promise<void>;
   await new Promise<void>((resolve, reject) => {
     const timer = window.setTimeout(() => reject(new Error("timeout")), OPEN_TIMEOUT_MS);
     ws.onerror = () => {
@@ -116,7 +122,8 @@ export async function openStream(
       if (d.type === "ready") {
         ready = true;
         window.clearTimeout(timer);
-        resolve();
+        // open only when the audio pipe exists too, so "recording" never shows without a working microphone path
+        workletReady.then(() => resolve(), () => undefined);
       } else if (d.type === "error" && !ready) {
         window.clearTimeout(timer);
         reject(new Error(d.code || "error")); // not enabled, rate limited, key missing: use the fallback
@@ -126,9 +133,10 @@ export async function openStream(
       else if (d.type === "end") finish(d.reason || "done");
     };
     // build the audio pipe while the socket opens
-    ctx.audioWorklet
+    workletReady = ctx.audioWorklet
       .addModule(url2)
       .then(() => {
+        if (over || dead || stopping) return;
         node = new AudioWorkletNode(ctx, "pcm16");
         sink = ctx.createGain();
         sink.gain.value = 0; // the node must be connected to be pulled, but nothing should be heard
@@ -136,18 +144,19 @@ export async function openStream(
         node.connect(sink);
         sink.connect(ctx.destination);
         node.port.onmessage = (e: MessageEvent<ArrayBuffer>) => {
-          if (stopping || over) return;
+          if (over) return;
           if (ready && ws.readyState === WebSocket.OPEN) {
             while (queue.length) ws.send(queue.shift() as ArrayBuffer);
             ws.send(e.data);
           } else if (queue.length < MAX_QUEUED_FRAMES) queue.push(e.data);
         };
-      })
-      .catch(() => {
-        window.clearTimeout(timer);
-        reject(new Error("worklet"));
       });
+    workletReady.catch(() => {
+      window.clearTimeout(timer);
+      reject(new Error("worklet"));
+    });
   }).catch((e) => {
+    dead = true;
     URL.revokeObjectURL(url2);
     teardownAudio();
     try {
@@ -163,16 +172,21 @@ export async function openStream(
     stop() {
       if (over || stopping) return;
       stopping = true;
-      teardownAudio(); // no more audio; the server sends the last phrase, then "end"
-      try {
-        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ event: "end" }));
-      } catch {
-        /* closing anyway */
-      }
-      stopTimer = window.setTimeout(() => finish("timeout"), STOP_TIMEOUT_MS);
+      node?.port.postMessage("flush"); // the worklet sends its last partial 100 ms so the final syllable is not lost
+      window.setTimeout(() => {
+        if (over) return;
+        teardownAudio(); // no more audio; the server sends the last phrase, then "end"
+        try {
+          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ event: "end" }));
+        } catch {
+          /* closing anyway */
+        }
+      }, FLUSH_MS);
+      stopTimer = window.setTimeout(() => finish("timeout"), STOP_TIMEOUT_MS + FLUSH_MS);
     },
     cancel() {
       if (over) return;
+      dead = true;
       over = true;
       window.clearTimeout(stopTimer);
       teardownAudio();

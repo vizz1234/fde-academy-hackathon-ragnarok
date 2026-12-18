@@ -34,6 +34,7 @@ SARVAM_RT_URL = "wss://api.sarvam.ai/speech-to-text-realtime/ws"
 SESSION_MAX_S = 300  # hard cap per dictation
 IDLE_S = 30  # no speech at all for this long: stop sending audio and close
 MAX_FRAME = 16000  # bytes; Sarvam's fast mode rejects frames over 500 ms (16,000 bytes)
+MAX_AUDIO_BYTES = int(32000 * SESSION_MAX_S * 1.1)  # 16 kHz 16-bit mono = 32,000 bytes per second, plus 10 percent
 MAX_CONCURRENT = 2  # open dictations per client
 MAX_STARTS_PER_MIN = 20
 
@@ -103,6 +104,7 @@ async def live_stt(ws: WebSocket):
 
         async def to_sarvam():
             nonlocal audio_bytes
+            sent_end = False
             try:
                 while True:
                     msg = await ws.receive()
@@ -110,6 +112,8 @@ async def live_stt(ws: WebSocket):
                         break
                     data = msg.get("bytes")
                     if data:
+                        if audio_bytes > MAX_AUDIO_BYTES:
+                            break  # more audio than the time cap allows: a client sending faster than real time
                         if len(data) <= MAX_FRAME:
                             audio_bytes += len(data)
                             await up.send(data)
@@ -121,12 +125,13 @@ async def live_stt(ws: WebSocket):
                         except Exception:  # noqa: BLE001
                             continue
                         if ev == "end":
+                            sent_end = True
                             await up.send(json.dumps({"event": "end"}))
                             return  # keep reading from Sarvam until session.end
             except Exception:  # noqa: BLE001
                 pass
             finally:
-                if not ended.is_set():
+                if not ended.is_set() and not sent_end:
                     try:
                         await up.send(json.dumps({"event": "end"}))
                     except Exception:  # noqa: BLE001

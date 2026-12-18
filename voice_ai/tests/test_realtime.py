@@ -156,3 +156,26 @@ def test_key_is_sent_only_as_upstream_header(client, upstream, keys):
         collect(ws)
     assert upstream.seen["headers"] == {"api-subscription-key": keys["SARVAM_API_KEY"]}
     assert keys["SARVAM_API_KEY"] not in upstream.seen["url"]
+
+
+def test_end_is_sent_upstream_once(client, upstream):
+    with client.websocket_connect("/voice/ws") as ws:
+        ws.receive_text()
+        ws.send_text(json.dumps({"event": "end"}))
+        collect(ws)
+    ends = [s for s in upstream.sent if isinstance(s, str) and json.loads(s).get("event") == "end"]
+    assert len(ends) == 1
+
+
+def test_audio_beyond_the_time_cap_is_not_forwarded(client, upstream, monkeypatch):
+    monkeypatch.setattr(realtime, "MAX_AUDIO_BYTES", 6400)  # two 100 ms frames
+    with client.websocket_connect("/voice/ws") as ws:
+        ws.receive_text()
+        for _ in range(6):
+            ws.send_bytes(b"\x05" * 3200)
+        ws.send_text(json.dumps({"event": "end"}))
+        try:
+            collect(ws)
+        except Exception:
+            pass
+    assert sum(1 for s in upstream.sent if isinstance(s, bytes)) <= 3

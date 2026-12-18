@@ -139,8 +139,13 @@ export function VoiceButton({
   useEffect(() => {
     if (disabled && r.phase !== "idle") cancel();
   }, [disabled]); // eslint-disable-line react-hooks/exhaustive-deps
+  const lastBusy = useRef(false);
   useEffect(() => {
-    cb.current.onBusyChange?.(phase !== "idle");
+    // report only real changes (idle <-> busy): moving from recording to transcribing must not look like a new dictation
+    const busy = phase !== "idle";
+    if (busy === lastBusy.current) return;
+    lastBusy.current = busy;
+    cb.current.onBusyChange?.(busy);
   }, [phase]);
 
   // The person is done (or the safety cap hit) and nothing is left to send: go back to idle.
@@ -272,8 +277,12 @@ export function VoiceButton({
     setLevel(0);
     setP("transcribing");
     if (r.rt) {
-      r.rt.stop(); // the server sends the last phrase, then "end" (handled in start()), which settles
-      releaseMic();
+      // The server sends the last phrase, then "end" (handled in start()), which settles and closes the audio.
+      // Switch the microphone itself off now so the browser's recording indicator goes out immediately.
+      r.rt.stop();
+      window.clearInterval(r.timer);
+      r.timer = 0;
+      r.stream?.getTracks().forEach((t) => t.stop());
       return;
     }
     const seg = r.seg;
