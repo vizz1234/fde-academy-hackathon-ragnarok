@@ -16,3 +16,10 @@ eval/answers.jsonl
 app/.cache/*.sqlite3
 app/.cache/*.npy
 
+# Local clutter
+node_modules/
+dist/
+.state/
+*.tsbuildinfo
+app/test-results/
+**/test-results/

@@ -5,3 +5,8 @@ venv
 .venv
 screenshots
 hackathon
+**/node_modules
+**/.venv
+**/dist
+**/.state
+**/test-results
