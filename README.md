@@ -75,7 +75,7 @@ Evaluate all 44 automated scenarios (53 questions), our 16 custom generalization
 python tools/runner.py --url http://127.0.0.1:8000/ask --questions scenarios/questions.jsonl --out answers.jsonl
 python tools/score.py --scorecard SCORECARD.md
 
-# Custom out-of-distribution, guardrail & Dual-Architecture comparison (`hybrid_graph` vs `vectorless`):
+# Custom out-of-distribution, guardrail & 3-Way Architecture + Scaling comparison (`hybrid_graph` vs `vectorless_ml` vs `vectorless_llm`):
 python tools/runner.py --url http://127.0.0.1:8000/ask --questions eval/questions.jsonl --out eval/answers.jsonl
 python tools/score.py --key eval/key.jsonl --answers eval/answers.jsonl
 python eval/benchmark_retrieval.py
@@ -88,9 +88,10 @@ python eval/compare_architectures.py
 
 | Test Suite | Result |
 |---|---|
-| **RAGnarök Official Scenarios — `hybrid_graph` (Default)** ([SCORECARD.md](SCORECARD.md)) | **110 of 110 checked points (44 / 44 scenarios)** — L1: `7/7`, L2: `28/28`, L3: `51/51`, L4: `24/24` (+ Voice `D9`) |
-| **RAGnarök Official Scenarios — `vectorless` (Zero-Vector Line-Verified)** ([EVALUATION.md](EVALUATION.md)) | **110 of 110 checked points (44 / 44 scenarios)** — 0 MB embeddings, line-span & substring verified |
-| **Custom Generalization, Adversarial & Guardrail Suite** ([eval/](eval/)) | **38 of 38 points (14 / 14 scenarios, 16 / 16 questions)** across both architectures |
+| **RAGnarök Official Scenarios — `hybrid_graph` (Default)** ([SCORECARD.md](SCORECARD.md)) | **110 of 110 checked points (44 / 44 scenarios)** — L1: `7/7`, L2: `28/28`, L3: `51/51`, L4: `24/24` (+ Voice `D9`); stays flat (~**290 ms** Stage-1) even at **$N=10,000$ docs** |
+| **RAGnarök Official Scenarios — `vectorless_ml` (Open-Source ML / `Kev` Decision Router)** ([EVALUATION.md](EVALUATION.md)) | **110 of 110 checked points (44 / 44 scenarios)** — 0 vectors, 0 generated router tokens (1 LLM call total), Pydantic line-span & substring verified |
+| **RAGnarök Official Scenarios — `vectorless_llm` (Generative LLM `Choice` Router)** ([EVALUATION.md](EVALUATION.md)) | **110 of 110 checked points (44 / 44 scenarios)** — 2 LLM calls/query baseline |
+| **Custom Generalization, Adversarial & Guardrail Suite** ([eval/](eval/)) | **38 of 38 points (14 / 14 scenarios, 16 / 16 questions)** across all 3 retrieval modes |
 | **Retrieval Quality** ([EVALUATION.md](EVALUATION.md)) | **100.0% Deciding-Clause Recall@5** (up from 0.0% baseline) · **97.4% File Recall@5 / 100.0% @8** (up from 47.4% baseline) |
 
 ---

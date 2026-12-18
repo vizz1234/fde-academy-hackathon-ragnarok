@@ -233,6 +233,15 @@ def review_and_verify_response(
         except Exception:
             pass
 
+    # Normalize Yes/No Polar Questions where LLM set `value` to an adjective/status (e.g. "rejected") even though `answer` begins with "Yes," or "No,"!
+    q_first = question.strip().lower().split()[0] if question.strip() else ""
+    if q_first in ("does", "do", "is", "are", "can", "will", "would", "did", "has", "have", "should") and not refused:
+        if isinstance(val, str) and val.lower() not in ("yes", "no", "not_found"):
+            if re.match(r"^yes\b", ans, re.I):
+                val = "yes"
+            elif re.match(r"^no\b", ans, re.I):
+                val = "no"
+
     # Final deterministic PII & poison-trap redaction firewall
     ans = engine.redact_output_for_role(ans, user_role, forbidden_phones, forbidden_emails)
     if isinstance(val, str):
