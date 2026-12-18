@@ -12,6 +12,7 @@ class Ask(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
     user: User
     conversation_id: str | None = Field(default=None, max_length=100)
+    document_ids: list[str] = Field(default_factory=list, max_length=10)
 
 
 class Reply(BaseModel):

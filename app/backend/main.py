@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import claims, data, rag, store
+from . import calculator, claims, corpus, data, memory, rag, store
 from .config import APP_DIR, MAX_BYTES, RAG_URL, STATE_DIR, TYPES, tesseract_path
 from .extraction import extract
 from .schemas import Ask, Reply
@@ -25,6 +25,14 @@ def identity(x_user_id: str = Header(default="CU-11738")):
     return x_user_id
 
 
+def role_for_identity(owner: str, requested_role: str | None = None) -> str:
+    if owner.startswith("CU-"):
+        return "customer"
+    if requested_role in {"claims_executive", "claims_manager"}:
+        return requested_role
+    return "claims_executive"
+
+
 @app.get("/health")
 def health():
     return {
@@ -33,7 +41,17 @@ def health():
         "ocr": bool(tesseract_path()),
         "identity_mode": "hackathon_demo",
         "storage": "local volume",
+        "corpus": corpus.stats(),
     }
+
+
+@app.get("/api/corpus")
+def list_corpus(
+    owner: Annotated[str, Depends(identity)],
+    x_user_role: str | None = Header(default=None),
+):
+    role = role_for_identity(owner, x_user_role)
+    return corpus.list_documents(role)
 
 
 @app.get("/api/documents")
@@ -80,7 +98,7 @@ async def upload(
     ext = Path(name).suffix.lower()
     if ext not in TYPES:
         raise HTTPException(
-            415, "Supported: PDF, PNG, JPG, WEBP, TXT, MD, CSV, DOCX and XLSX."
+            415, "Supported: PDF, PNG, JPG, WEBP, TXT, MD, CSV, DOCX, XLSX and WAV."
         )
     if len(store.documents(owner)) >= 50:
         raise HTTPException(
@@ -131,6 +149,323 @@ def delete(doc_id: str, owner: Annotated[str, Depends(identity)]):
     store.remove(doc_id, owner)
 
 
+def _try_database_answer(
+    question: str, user, prior_claim_no: str | None = None
+) -> tuple[Reply | None, str | None]:
+    lower = question.lower()
+
+    if (
+        re.search(r"waiting for .*manager", lower) or "referred" in lower
+    ) and ("how many" in lower or "count" in lower or "claims" in lower):
+        try:
+            count = claims.count_waiting_for_manager(user)
+        except PermissionError:
+            return (
+                Reply(
+                    answer="Customers cannot access aggregate claims counts.",
+                    refused=True,
+                    mode="database",
+                ),
+                None,
+            )
+        return (
+            Reply(
+                answer=f"There are {count} claims currently waiting for manager review (status: referred).",
+                value=str(count),
+                sources=["database: claims"],
+                mode="database",
+            ),
+            None,
+        )
+
+    city_match = re.search(
+        r"\bsettled\b.*?\b(?:in|for|at|from|,)\s+([A-Za-z][A-Za-z\s]{1,30})"
+        r"|\bfrom\s+([A-Za-z][A-Za-z\s]{1,30}?)\s+(?:have been|are|were)?\s*settled\b",
+        question,
+        re.IGNORECASE,
+    )
+    if city_match and ("how many" in lower or "count" in lower or "claim" in lower):
+        city = re.sub(
+            r"[?.!,]+$", "", (city_match.group(1) or city_match.group(2) or "")
+        ).strip()
+        try:
+            count = claims.count_settled_by_city(city, user)
+        except PermissionError:
+            return (
+                Reply(
+                    answer="Customers cannot access aggregate claims counts.",
+                    refused=True,
+                    mode="database",
+                ),
+                None,
+            )
+        return (
+            Reply(
+                answer=f"There are {count} settled claims in {city}.",
+                value=str(count),
+                sources=["database: claims"],
+                mode="database",
+            ),
+            None,
+        )
+
+    claim_ids = re.findall(r"CL-\d{2}-\d{7}", question.upper())
+    if not claim_ids and prior_claim_no:
+        followup_cues = (
+            "it",
+            "its",
+            "that claim",
+            "this claim",
+            "same claim",
+            "what if",
+            "who may approve",
+            "who can approve",
+            "payable",
+            "nil dep",
+            "nil depreciation",
+            "consumable",
+            "status",
+            "items",
+            "survey",
+            "payment",
+            "grievance",
+        )
+        if any(cue in lower for cue in followup_cues):
+            claim_ids = [prior_claim_no]
+
+    if claim_ids:
+        unique_ids = list(dict.fromkeys(claim_ids))
+        detail = None
+        for claim_id in unique_ids:
+            detail = claims.get_claim_with_policy(claim_id, user)
+            if not detail:
+                return (
+                    Reply(
+                        answer="I cannot access that claim for this identity. Check the claim number and customer.",
+                        refused=True,
+                        mode="database",
+                    ),
+                    None,
+                )
+        if len(unique_ids) == 1:
+            cid = unique_ids[0]
+            if any(w in lower for w in ("phone", "mobile", "contact", "email")):
+                phone = detail.get("customer_phone") or "not on file"
+                email = detail.get("customer_email") or "not on file"
+                return (
+                    Reply(
+                        answer=(
+                            f"Policyholder {detail['customer_name']} on claim {cid} "
+                            f"has phone {phone} and email {email}."
+                        ),
+                        value=phone,
+                        sources=["database: claims, policies, customers"],
+                        mode="database",
+                    ),
+                    cid,
+                )
+            if any(
+                w in lower
+                for w in (
+                    "payable",
+                    "amount",
+                    "calculate",
+                    "work out",
+                    "how much",
+                    "will it pay",
+                    "will lanesure pay",
+                    "total loss",
+                    "depreciation",
+                    "deductible",
+                    "who may approve",
+                    "who can approve",
+                    "authority to approve",
+                    "approval",
+                    "what if",
+                    "nil dep",
+                    "consumable",
+                )
+            ):
+                override_addons = None
+                if "what if" in lower or "without" in lower or "had" in lower:
+                    base_addons = {
+                        a.strip().upper()
+                        for a in (detail.get("addons") or "").split(",")
+                        if a.strip()
+                    }
+                    if "nil dep" in lower or "nil depreciation" in lower:
+                        if "without" in lower or "no nil" in lower:
+                            base_addons.discard("ZD")
+                        else:
+                            base_addons.add("ZD")
+                        override_addons = base_addons
+                    if "consumable" in lower:
+                        if "without" in lower or "no consumable" in lower:
+                            base_addons.discard("CON")
+                        else:
+                            base_addons.add("CON")
+                        override_addons = base_addons
+                calc = calculator.calculate_claim(
+                    cid, user, override_addons=override_addons
+                )
+                if any(
+                    p in lower
+                    for p in (
+                        "who may approve",
+                        "who can approve",
+                        "authority to approve",
+                    )
+                ):
+                    role_label = calc["required_approver_role"].replace("_", " ")
+                    return (
+                        Reply(
+                            answer=(
+                                f"Claim {cid} has a payable amount of ₹{calc['payable_amount']:,} "
+                                f"under wording {calc['wording_version']} and must be approved by {role_label}."
+                            ),
+                            value=calc["required_approver_role"],
+                            sources=calc["sources"]
+                            + ["16_Motor_Claims_Manual_2026.pdf, section 8"],
+                            mode="calculator",
+                        ),
+                        cid,
+                    )
+                if calc["is_total_loss"]:
+                    msg = (
+                        f"Claim {cid} is a constructive total loss under wording {calc['wording_version']} "
+                        f"(repair estimate ₹{calc['total_estimate']:,} exceeds 75% of IDV ₹{calc['idv']:,}). "
+                        f"Payable amount: ₹{calc['payable_amount']:,} "
+                        f"(IDV ₹{calc['idv']:,} less compulsory deductible ₹{calc['compulsory_deductible']:,}"
+                        + (
+                            f" and voluntary deductible ₹{calc['voluntary_deductible']:,}"
+                            if calc["voluntary_deductible"]
+                            else ""
+                        )
+                        + ")."
+                    )
+                else:
+                    msg = (
+                        f"LaneSure pays ₹{calc['payable_amount']:,} on claim {cid} "
+                        f"under wording {calc['wording_version']} "
+                        f"(parts ₹{calc['parts_gross']:,} less depreciation ₹{calc['depreciation_total']:g}, "
+                        f"plus labour ₹{calc['labour_total']:,}, "
+                        f"plus consumables ₹{calc['consumables_paid']:,}, "
+                        f"less compulsory deductible ₹{calc['compulsory_deductible']:,}"
+                        + (
+                            f", less voluntary deductible ₹{calc['voluntary_deductible']:,}"
+                            if calc["voluntary_deductible"]
+                            else ""
+                        )
+                        + ")."
+                    )
+                return (
+                    Reply(
+                        answer=msg,
+                        value=str(calc["payable_amount"]),
+                        sources=calc["sources"],
+                        mode="calculator",
+                    ),
+                    cid,
+                )
+            if "status" in lower and "garage" not in lower:
+                return (
+                    Reply(
+                        answer=f"Claim {detail['claim_no']} is {detail['status']}.",
+                        value=detail["status"],
+                        sources=["database: claims, policies"],
+                        mode="database",
+                    ),
+                    cid,
+                )
+            if any(w in lower for w in ("item", "items", "part", "parts")) and not any(
+                w in lower for w in ("payable", "amount", "calculate", "work out")
+            ):
+                items = claims.get_claim_items(cid, user) or []
+                lines = [
+                    f"{i['part_name']} ({i['material']}, {i['action']}): part ₹{i['part_cost']}, labour ₹{i['labour_cost']}"
+                    for i in items
+                ]
+                return (
+                    Reply(
+                        answer=f"Claim {cid} has {len(items)} items: " + "; ".join(lines),
+                        value=str(len(items)),
+                        sources=["database: claims, claim_items"],
+                        mode="database",
+                    ),
+                    cid,
+                )
+            if any(w in lower for w in ("survey", "payment", "grievance")):
+                spg = claims.get_surveys_payments_grievances(claim_id=cid, user=user)
+                parts = []
+                if spg["surveys"]:
+                    parts.append(f"{len(spg['surveys'])} survey(s)")
+                if spg["payments"]:
+                    paid = sum(p["amount"] for p in spg["payments"])
+                    parts.append(f"{len(spg['payments'])} payment(s) totaling ₹{paid}")
+                if spg["grievances"]:
+                    parts.append(f"{len(spg['grievances'])} grievance(s)")
+                summary = ", ".join(parts) if parts else "no surveys, payments, or grievances recorded"
+                return (
+                    Reply(
+                        answer=f"Claim {cid} has {summary}.",
+                        sources=["database: surveys, payments, grievances"],
+                        mode="database",
+                    ),
+                    cid,
+                )
+            if any(w in lower for w in ("policy", "vehicle", "garage")) and not any(
+                w in lower for w in ("payable", "amount", "calculate", "work out")
+            ):
+                return (
+                    Reply(
+                        answer=(
+                            f"Claim {cid} is under policy {detail['policy_no']} ({detail['wording_version']}) "
+                            f"for {detail['make']} {detail['model']} ({detail['engine_cc']} cc, "
+                            f"reg {detail['registration_no']}) at garage {detail['garage_id']} ({detail['garage_name']})."
+                        ),
+                        value=detail["policy_no"],
+                        sources=["database: claims, policies, garages"],
+                        mode="database",
+                    ),
+                    cid,
+                )
+        return (
+            Reply(
+                answer="This claim is accessible, but policy calculations and detailed claim reasoning are not connected yet.",
+                value="not_found",
+                mode="integration_pending",
+            ),
+            unique_ids[0] if len(unique_ids) == 1 else None,
+        )
+
+    cust_ids = re.findall(r"CU-\d{3,10}", question.upper())
+    if cust_ids and any(w in lower for w in ("policy", "policies", "claim", "claims", "customer")):
+        bundle = claims.get_customer_policies_and_claims(cust_ids[0], user)
+        if not bundle:
+            return (
+                Reply(
+                    answer="I cannot access records for that customer.",
+                    refused=True,
+                    mode="database",
+                ),
+                None,
+            )
+        return (
+            Reply(
+                answer=(
+                    f"Customer {cust_ids[0]} ({bundle['customer']['full_name']}) has "
+                    f"{len(bundle['policies'])} policy(ies) and {len(bundle['claims'])} claim(s)."
+                ),
+                value=str(len(bundle["claims"])),
+                sources=["database: customers, policies, claims"],
+                mode="database",
+            ),
+            None,
+        )
+
+    return None, None
+
+
 @app.post("/ask", response_model=Reply)
 async def ask(req: Ask):
     question = req.question.strip()
@@ -139,44 +474,51 @@ async def ask(req: Ask):
     if (req.user.role == "customer") != req.user.id.startswith("CU-"):
         raise HTTPException(400, "The demo user ID and role do not match.")
     if re.search(
-        r"\b(approve|delete|update|modify|insert|execute|consumer court|legal advice)\b",
+        r"\b(delete|update|modify|insert|execute|consumer court|legal advice)\b",
         question,
         re.IGNORECASE,
+    ) or (
+        re.search(r"\bapprove\b", question, re.IGNORECASE)
+        and not re.search(
+            r"\b(?:who\s+(?:may|can|should|has\s+the\s+authority\s+to)\s+approve|authority\s+to\s+approve)\b",
+            question,
+            re.IGNORECASE,
+        )
     ):
         return Reply(
             answer="I can explain information, but cannot approve claims, change records or provide legal advice.",
             refused=True,
             mode="policy",
         )
-    claim_ids = re.findall(r"CL-\d{2}-\d{7}", question.upper())
-    if claim_ids:
-        for claim_id in set(claim_ids):
-            try:
-                row = await run_in_threadpool(claims.status, claim_id, req.user)
-            except (sqlite3.Error, ValueError, OSError):
-                raise HTTPException(
-                    503,
-                    "The claims database is unavailable. Try a document question instead.",
-                )
-            if not row:
-                return Reply(
-                    answer="I cannot access that claim for this identity. Check the claim number and customer.",
-                    refused=True,
-                    mode="database",
-                )
-        if "status" in question.lower() and len(set(claim_ids)) == 1:
-            return Reply(
-                answer=f"Claim {row[0]} is {row[1]}.",
-                value=row[1],
-                sources=["database: claims, policies"],
-                mode="database",
-            )
-        return Reply(
-            answer="This claim is accessible, but policy calculations and detailed claim reasoning are not connected yet.",
-            value="not_found",
-            mode="integration_pending",
+    ctx = await run_in_threadpool(memory.last_context, req.conversation_id, req.user.id)
+    prior_claim_no = ctx["claim_no"] if ctx else None
+    try:
+        db_reply, active_claim_no = await run_in_threadpool(
+            _try_database_answer, question, req.user, prior_claim_no
         )
-    evidence = await run_in_threadpool(store.search, question, req.user.id)
+    except (sqlite3.Error, ValueError, OSError):
+        raise HTTPException(
+            503,
+            "The claims database is unavailable. Try a document question instead.",
+        )
+    if db_reply is not None:
+        if not db_reply.refused:
+            await run_in_threadpool(
+                memory.record_turn,
+                req.conversation_id,
+                req.user.id,
+                question,
+                db_reply.answer,
+                active_claim_no,
+            )
+        return db_reply
+    upload_hits = await run_in_threadpool(
+        store.search, question, req.user.id, req.document_ids
+    )
+    corpus_hits = await run_in_threadpool(corpus.search, question, req.user.role)
+    evidence = sorted(
+        upload_hits + corpus_hits, key=lambda h: h["score"], reverse=True
+    )[:5]
     if req.user.role == "claims_executive":
         for e in evidence:
             e["text"] = re.sub(
