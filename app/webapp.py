@@ -1,7 +1,8 @@
-"""Run from the repository root: python app/app.py."""
+"""Run from the repository root: python app/webapp.py."""
 
 import os
 from pathlib import Path
+
 from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).with_name(".env"))

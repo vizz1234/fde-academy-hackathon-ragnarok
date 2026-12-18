@@ -30,6 +30,7 @@ class WorkspaceTests(unittest.TestCase):
         real_client = httpx.AsyncClient
         for citation, valid in [
             ("policy.txt, paragraph 1", True),
+            ("policy.txt, clause C3", True),
             ("invented.pdf, page 99", False),
         ]:
             transport = httpx.MockTransport(
