@@ -8,12 +8,16 @@ import {
   FolderOpen,
   RefreshCw,
   CheckCircle2,
+  Lock,
 } from "lucide-react";
 import { api } from "../api";
-import type { DocumentRecord, Identity } from "../types";
+import type { CorpusDocument, DocumentRecord, Identity } from "../types";
 import { Dialog } from "../components/Dialog";
+
 export function Documents({ user }: { user: Identity }) {
+  const [sourceTab, setSourceTab] = useState<"uploads" | "corpus">("uploads");
   const [docs, setDocs] = useState<DocumentRecord[]>([]);
+  const [corpusDocs, setCorpusDocs] = useState<CorpusDocument[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -26,20 +30,29 @@ export function Documents({ user }: { user: Identity }) {
   const [drag, setDrag] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const xhr = useRef<XMLHttpRequest | null>(null);
-  const headers = { "X-User-ID": user.id };
+  const headers = { "X-User-ID": user.id, "X-User-Role": user.role };
+
   async function load() {
+    setLoading(true);
     try {
-      setDocs(await api<DocumentRecord[]>("/api/documents", { headers }));
+      const [uploads, builtIn] = await Promise.all([
+        api<DocumentRecord[]>("/api/documents", { headers }),
+        api<CorpusDocument[]>("/api/corpus", { headers }).catch(() => []),
+      ]);
+      setDocs(uploads);
+      setCorpusDocs(builtIn);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setLoading(false);
     }
   }
+
   useEffect(() => {
     void load();
     return () => xhr.current?.abort();
-  }, [user.id]);
+  }, [user.id, user.role]);
+
   async function upload(file?: File) {
     if (!file || busy) return;
     if (file.size > 10 * 1024 * 1024) {
@@ -101,10 +114,12 @@ export function Documents({ user }: { user: Identity }) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
+      setSourceTab("uploads");
       await load();
       if (input.current) input.current.value = "";
     }
   }
+
   async function preview(doc: DocumentRecord) {
     try {
       setSelected(
@@ -114,6 +129,7 @@ export function Documents({ user }: { user: Identity }) {
       setError((e as Error).message);
     }
   }
+
   async function remove() {
     if (!deleting) return;
     setBusy(true);
@@ -127,23 +143,35 @@ export function Documents({ user }: { user: Identity }) {
       setBusy(false);
     }
   }
-  const shown = docs.filter(
+
+  const shownUploads = docs.filter(
     (d) =>
       (filter === "all" || d.status === filter) &&
       d.name.toLowerCase().includes(search.toLowerCase()),
   );
+  const shownCorpus = corpusDocs.filter(
+    (d) =>
+      (filter === "all" || d.status === filter) &&
+      d.path.toLowerCase().includes(search.toLowerCase()),
+  );
+
   return (
     <div className="documents-page">
       <div className="page-top">
         <div>
-          <span className="eyebrow">YOUR SOURCE OF CLARITY</span>
-          <h1>Document library</h1>
+          <h1>My uploads</h1>
           <p>
-            Give your assistant the context it needs. Keep the evidence in view.
+            Manage your uploaded documents and browse the built-in LaneSure data
+            room available to your role.
           </p>
         </div>
-        <span className="count-pill">{docs.length} / 50 files</span>
+        <span className="count-pill">
+          {sourceTab === "uploads"
+            ? `${docs.length} / 50 uploads`
+            : `${corpusDocs.length} data room files`}
+        </span>
       </div>
+
       <div
         className="upload-zone"
         data-drag={drag}
@@ -158,15 +186,14 @@ export function Documents({ user }: { user: Identity }) {
           void upload(e.dataTransfer.files[0]);
         }}
       >
-        <span className="upload-icon">
-          <Upload size={25} />
+        <span className="upload-icon" aria-hidden="true">
+          <Upload size={24} />
         </span>
         <div>
-          <h2>{busy ? phase : "A new document. A clearer answer."}</h2>
-          <p>Drop a file here, or browse your computer.</p>
+          <h2>{busy ? phase : "Upload a document or recording"}</h2>
+          <p>Drag a file here, or choose one from your device.</p>
           <small>
-            PDF, images, Word, Excel, CSV or text · up to 10 MB · one file at a
-            time
+            PDF, PNG/JPG/WEBP, DOCX, XLSX, CSV, TXT/MD, WAV · up to 10 MB
           </small>
           {busy && (
             <div className="progress">
@@ -179,74 +206,154 @@ export function Documents({ user }: { user: Identity }) {
           disabled={busy}
           onClick={() => input.current?.click()}
         >
-          <PlusIcon />
-          Upload document
+          <Upload size={16} />
+          <span>Upload file</span>
         </button>
         <input
           ref={input}
           type="file"
           className="sr-only"
-          accept=".pdf,.png,.jpg,.jpeg,.webp,.docx,.xlsx,.csv,.txt,.md"
+          accept=".pdf,.png,.jpg,.jpeg,.webp,.docx,.xlsx,.csv,.txt,.md,.wav"
           onChange={(e) => void upload(e.target.files?.[0])}
         />
       </div>
+
       {error && (
         <div className="notice error" role="alert">
           {error}
           <button onClick={() => setError("")}>Dismiss</button>
         </div>
       )}
+
       <div className="library-toolbar">
-        <div className="tabs" role="tablist" aria-label="Document status">
-          {["all", "ready", "failed"].map((t) => (
-            <button
-              role="tab"
-              key={t}
-              aria-selected={filter === t}
-              onClick={() => setFilter(t)}
-            >
-              {t === "all"
-                ? "All documents"
-                : t === "ready"
-                  ? "Ready"
-                  : "Needs attention"}
-            </button>
-          ))}
+        <div className="tabs" role="tablist" aria-label="Document source">
+          <button
+            role="tab"
+            aria-selected={sourceTab === "uploads"}
+            onClick={() => setSourceTab("uploads")}
+          >
+            My uploads <span>{docs.length}</span>
+          </button>
+          <button
+            role="tab"
+            aria-selected={sourceTab === "corpus"}
+            onClick={() => setSourceTab("corpus")}
+          >
+            LaneSure data room <span>{corpusDocs.length}</span>
+          </button>
         </div>
-        <label className="search-field">
-          <Search size={17} />
-          <input
-            aria-label="Search documents"
-            placeholder="Find a document…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </label>
-        <button
-          className="icon-button"
-          onClick={() => void load()}
-          aria-label="Refresh documents"
-        >
-          <RefreshCw size={17} />
-        </button>
+
+        <div className="toolbar-controls">
+          <div className="status-pills" role="group" aria-label="Filter status">
+            {["all", "ready", "failed"].map((t) => (
+              <button
+                key={t}
+                className={filter === t ? "pill active" : "pill"}
+                onClick={() => setFilter(t)}
+              >
+                {t === "all"
+                  ? "All"
+                  : t === "ready"
+                    ? "Ready"
+                    : "Needs attention"}
+              </button>
+            ))}
+          </div>
+
+          <label className="search-field">
+            <Search size={16} />
+            <input
+              aria-label="Search documents"
+              placeholder="Filter by filename…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </label>
+          <button
+            className="icon-button"
+            onClick={() => void load()}
+            aria-label="Refresh documents"
+          >
+            <RefreshCw size={17} />
+          </button>
+        </div>
       </div>
+
       <section className="library">
         {loading ? (
           <div className="empty">
             <span className="spinner" />
-            Loading your library…
+            Loading documents…
           </div>
-        ) : shown.length ? (
+        ) : sourceTab === "uploads" ? (
+          shownUploads.length ? (
+            <div className="document-list">
+              {shownUploads.map((d) => (
+                <div className="document-row" key={d.id}>
+                  <span className="file-icon" aria-hidden="true">
+                    <FileText size={20} />
+                  </span>
+                  <div className="file-description">
+                    <strong>{d.name}</strong>
+                    <small>
+                      {(d.size / 1024).toFixed(1)} KB · {d.created} UTC
+                    </small>
+                    <p>{d.message}</p>
+                  </div>
+                  <div className="row-actions">
+                    <span className={"badge " + d.status}>
+                      {d.status === "ready" && <CheckCircle2 size={13} />}{" "}
+                      {d.status}
+                    </span>
+                    <button
+                      className="icon-button"
+                      aria-label={"Preview " + d.name}
+                      onClick={() => void preview(d)}
+                    >
+                      <Eye size={18} />
+                    </button>
+                    <button
+                      className="icon-button"
+                      disabled={busy}
+                      aria-label={"Delete " + d.name}
+                      onClick={() => setDeleting(d)}
+                    >
+                      <Trash2 size={17} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="empty">
+              <FolderOpen size={34} />
+              <h3>
+                {search || filter !== "all"
+                  ? "No matching uploads"
+                  : "No uploaded files in this workspace"}
+              </h3>
+              <p>
+                {search || filter !== "all"
+                  ? "Try clearing the filter or search query."
+                  : "Upload a document above, or switch to the LaneSure data room tab."}
+              </p>
+            </div>
+          )
+        ) : shownCorpus.length ? (
           <div className="document-list">
-            {shown.map((d) => (
-              <div className="document-row" key={d.id}>
-                <span className="file-icon">
-                  <FileText size={23} />
+            {shownCorpus.map((d) => (
+              <div className="document-row" key={d.path}>
+                <span className="file-icon" aria-hidden="true">
+                  {d.access_level === "manager" ? (
+                    <Lock size={19} />
+                  ) : (
+                    <FileText size={20} />
+                  )}
                 </span>
                 <div className="file-description">
-                  <strong>{d.name}</strong>
+                  <strong>{d.path}</strong>
                   <small>
-                    {(d.size / 1024).toFixed(1)} KB · {d.created} UTC
+                    {(d.size / 1024).toFixed(1)} KB · Access: {d.access_level}
                   </small>
                   <p>{d.message}</p>
                 </div>
@@ -254,58 +361,40 @@ export function Documents({ user }: { user: Identity }) {
                   {d.status === "ready" && <CheckCircle2 size={13} />}{" "}
                   {d.status}
                 </span>
-                <button
-                  className="icon-button"
-                  aria-label={"Preview " + d.name}
-                  onClick={() => void preview(d)}
-                >
-                  <Eye size={18} />
-                </button>
-                <button
-                  className="icon-button"
-                  disabled={busy}
-                  aria-label={"Delete " + d.name}
-                  onClick={() => setDeleting(d)}
-                >
-                  <Trash2 size={17} />
-                </button>
               </div>
             ))}
           </div>
         ) : (
           <div className="empty">
-            <FolderOpen size={36} />
-            <h3>
-              {search || filter !== "all"
-                ? "No matching documents"
-                : "Your library starts here"}
-            </h3>
-            <p>
-              {search || filter !== "all"
-                ? "Try a different filter or search."
-                : "Upload a document to extract its text and make it searchable."}
-            </p>
+            <FolderOpen size={34} />
+            <h3>No matching data room files</h3>
+            <p>Adjust your search or status filter.</p>
           </div>
         )}
       </section>
+
       <div className="library-foot">
-        <ShieldNote />
-        Files stay in this demo identity’s workspace. Inspect extracted text
-        before asking questions.
+        <CheckCircle2 size={16} />
+        <span>
+          Uploads are isolated per demo identity ({user.id}). Data room access
+          follows role permissions ({user.role.replace("_", " ")}).
+        </span>
       </div>
+
       {selected && (
         <Dialog title={selected.name} onClose={() => setSelected(null)}>
           <div className="notice">{selected.message}</div>
           <div className="preview-blocks">
             {selected.blocks?.map((b, i) => (
               <section key={i}>
-                <span className="eyebrow">{b.locator}</span>
+                <strong className="preview-locator">{b.locator}</strong>
                 <pre>{b.text}</pre>
               </section>
             ))}
           </div>
         </Dialog>
       )}
+
       {deleting && (
         <Dialog
           title="Delete this document?"
@@ -314,8 +403,8 @@ export function Documents({ user }: { user: Identity }) {
           }}
         >
           <p>
-            Remove <strong>{deleting.name}</strong>, its file and extracted
-            passages from this workspace. This cannot be undone.
+            Remove <strong>{deleting.name}</strong> and its extracted passages
+            from this workspace. This cannot be undone.
           </p>
           <div className="dialog-actions">
             <button
@@ -337,10 +426,4 @@ export function Documents({ user }: { user: Identity }) {
       )}
     </div>
   );
-}
-function PlusIcon() {
-  return <Upload size={16} />;
-}
-function ShieldNote() {
-  return <CheckCircle2 size={16} />;
 }

@@ -472,6 +472,33 @@ class WorkspaceTests(unittest.TestCase):
         ).json()
         self.assertNotEqual(other_user["mode"], "database")
 
+    def test_chat_attachment_document_ids_scoping(self):
+        doc = self.upload(
+            "estimate.txt",
+            b"Garage estimate total is twelve thousand rupees for front fender.",
+        ).json()
+        reply = self.client.post(
+            "/ask",
+            json={
+                "question": "Summarize this attachment",
+                "user": {"id": "CU-11738", "role": "customer"},
+                "document_ids": [doc["id"]],
+            },
+        ).json()
+        self.assertEqual(reply["mode"], "excerpts")
+        self.assertTrue(any(e["document_id"] == doc["id"] for e in reply["evidence"]))
+
+        # Another customer passing the same document_id cannot read it
+        other = self.client.post(
+            "/ask",
+            json={
+                "question": "Summarize this attachment",
+                "user": {"id": "CU-10011", "role": "customer"},
+                "document_ids": [doc["id"]],
+            },
+        ).json()
+        self.assertFalse(any(e["document_id"] == doc["id"] for e in other["evidence"]))
+
 
 if __name__ == "__main__":
     try:

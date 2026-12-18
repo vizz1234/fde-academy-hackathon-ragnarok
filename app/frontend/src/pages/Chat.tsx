@@ -2,35 +2,136 @@ import { useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
   ArrowUpRight,
-  ShieldCheck,
-  Plus,
   FileText,
-  Search,
-  CheckCircle2,
+  Shield,
+  Paperclip,
+  X,
 } from "lucide-react";
 import { api } from "../api";
-import type { Identity, Reply } from "../types";
+import type { DocumentRecord, Identity, Reply } from "../types";
 import { VoiceButton } from "../components/VoiceButton";
 import { AnswerCard } from "../components/AnswerCard";
-type Turn = { question: string; reply?: Reply; error?: string };
+
+type Attachment = {
+  localId: string;
+  id?: string;
+  name: string;
+  status: "uploading" | "ready" | "failed";
+  error?: string;
+};
+
+type Turn = {
+  question: string;
+  attachments?: string[];
+  reply?: Reply;
+  error?: string;
+};
+
+const ROLE_SCOPE: Record<Identity["role"], string> = {
+  customer: "Own claims and policies, plus public policy wordings.",
+  claims_executive:
+    "All claims with phone, email, and registration masked; staff manuals.",
+  claims_manager:
+    "Full claims access, unmasked contacts, and restricted SIU case files.",
+};
+
 export function Chat({ user }: { user: Identity }) {
   const [question, setQuestion] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const conversation = useRef(crypto.randomUUID());
   const bottom = useRef<HTMLDivElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const abort = useRef<AbortController | null>(null);
+
   useEffect(() => () => abort.current?.abort(), []);
+
+  useEffect(() => {
+    setTurns([]);
+    setAttachments([]);
+    setError("");
+    conversation.current = crypto.randomUUID();
+  }, [user.id]);
+
   useEffect(() => {
     bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [turns, busy]);
+
+  async function attachFile(file?: File) {
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      setError("Choose a file smaller than 10 MB.");
+      return;
+    }
+    setError("");
+    const localId = crypto.randomUUID();
+    setAttachments((list) => [
+      ...list,
+      { localId, name: file.name, status: "uploading" },
+    ]);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const doc = await api<DocumentRecord>("/api/documents", {
+        method: "POST",
+        headers: { "X-User-ID": user.id },
+        body: form,
+      });
+      setAttachments((list) =>
+        list.map((item) =>
+          item.localId === localId
+            ? {
+                ...item,
+                id: doc.id,
+                status: doc.status === "ready" ? "ready" : "failed",
+                error: doc.status === "ready" ? undefined : doc.message,
+              }
+            : item,
+        ),
+      );
+      if (doc.status !== "ready") {
+        setError(doc.message);
+      }
+    } catch (e) {
+      const message =
+        e instanceof Error ? e.message : "Could not upload attachment.";
+      setAttachments((list) =>
+        list.map((item) =>
+          item.localId === localId
+            ? { ...item, status: "failed", error: message }
+            : item,
+        ),
+      );
+      setError(message);
+    } finally {
+      if (fileInput.current) fileInput.current.value = "";
+    }
+  }
+
+  function removeAttachment(localId: string) {
+    setAttachments((list) => list.filter((item) => item.localId !== localId));
+  }
+
   async function send(text = question) {
-    if (!text.trim() || busy) return;
+    const readyAttachments = attachments.filter(
+      (item) => item.status === "ready" && item.id,
+    );
+    const hasUploading = attachments.some((item) => item.status === "uploading");
+    if (!text.trim() || busy || hasUploading) return;
+
     setError("");
     setBusy(true);
     setQuestion("");
-    setTurns((t) => [...t, { question: text }]);
+    setAttachments([]);
+    setTurns((t) => [
+      ...t,
+      {
+        question: text,
+        attachments: readyAttachments.map((a) => a.name),
+      },
+    ]);
     abort.current = new AbortController();
     const timeout = setTimeout(() => abort.current?.abort(), 55000);
     try {
@@ -41,6 +142,9 @@ export function Chat({ user }: { user: Identity }) {
           question: text,
           user: { id: user.id, role: user.role },
           conversation_id: conversation.current,
+          document_ids: readyAttachments
+            .map((a) => a.id)
+            .filter((id): id is string => Boolean(id)),
         }),
         signal: abort.current.signal,
       });
@@ -64,15 +168,21 @@ export function Chat({ user }: { user: Identity }) {
       setBusy(false);
     }
   }
+
   const docs = import.meta.env.DEV ? "/documents.html" : "/documents";
+  const latestReply = [...turns].reverse().find((t) => t.reply)?.reply;
+  const uploadingAttachment = attachments.some(
+    (item) => item.status === "uploading",
+  );
+
   return (
     <div className="chat-page">
       <div className="page-top">
         <div>
-          <span className="eyebrow">YOUR CLAIMS COMPANION</span>
-          <h1>A little clarity goes a long way.</h1>
+          <h1>Claims assistant</h1>
           <p>
-            Ask a question. Explore the evidence. Understand your next step.
+            Calculate claim payables, verify claim status, or attach a file to
+            ask about it right here.
           </p>
         </div>
         <button
@@ -80,65 +190,48 @@ export function Chat({ user }: { user: Identity }) {
           disabled={busy}
           onClick={() => {
             setTurns([]);
+            setAttachments([]);
             conversation.current = crypto.randomUUID();
           }}
         >
-          <Plus size={16} />
-          New conversation
+          <span>New conversation</span>
         </button>
       </div>
+
       <div className="chat-columns">
         <section className="chat-main">
           {!turns.length ? (
             <div className="welcome">
-              <div className="welcome-symbol">
-                <ShieldCheck size={34} />
-              </div>
-              <span className="eyebrow">LET’S MAKE IT CLEAR</span>
-              <h2>What can we help you understand?</h2>
+              <h2>Start with a claim, policy question, or attachment</h2>
               <p>
-                Check a claim or explore your documents.
-                <br />
-                Every useful answer starts with the right evidence.
+                Answers cite exact database tables or document passages, and
+                respect the active identity’s access boundary.
               </p>
-              <div className="suggestions">
-                <button
-                  onClick={() =>
-                    send("What is the status of my claim CL-26-0001184?")
-                  }
-                >
-                  <CheckCircle2 size={19} />
-                  <span>
-                    Check my claim status<small>Look up a claim record</small>
-                  </span>
-                  <ArrowUpRight size={17} />
-                </button>
-                <button
-                  onClick={() =>
-                    setQuestion("What does my document say about depreciation?")
-                  }
-                >
-                  <Search size={19} />
-                  <span>
-                    Understand a policy
-                    <small>Search your uploaded documents</small>
-                  </span>
-                  <ArrowUpRight size={17} />
-                </button>
-              </div>
             </div>
           ) : (
             <div className="conversation" aria-live="polite">
               {turns.map((turn, i) => (
                 <div className="turn" key={i}>
-                  <div className="question-bubble">{turn.question}</div>
-                  {turn.reply && <AnswerCard reply={turn.reply} />}{" "}
+                  <div className="question-bubble">
+                    {turn.attachments && turn.attachments.length > 0 && (
+                      <div className="question-attachments">
+                        {turn.attachments.map((name, idx) => (
+                          <span key={idx}>
+                            <Paperclip size={13} />
+                            {name}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <div>{turn.question}</div>
+                  </div>
+                  {turn.reply && <AnswerCard reply={turn.reply} />}
                   {turn.error && (
                     <div className="notice error" role="alert">
                       {turn.error}
                       <button
                         disabled={busy}
-                        onClick={() => send(turn.question)}
+                        onClick={() => void send(turn.question)}
                       >
                         Retry question
                       </button>
@@ -149,12 +242,13 @@ export function Chat({ user }: { user: Identity }) {
               {busy && (
                 <div className="thinking">
                   <span className="spinner" />
-                  Checking available evidence…
+                  Checking claims records and documents…
                 </div>
               )}
               <div ref={bottom} />
             </div>
           )}
+
           <form
             className="composer"
             onSubmit={(e) => {
@@ -162,6 +256,33 @@ export function Chat({ user }: { user: Identity }) {
               void send();
             }}
           >
+            {attachments.length > 0 && (
+              <div className="attachment-bar" aria-label="Attached files">
+                {attachments.map((item) => (
+                  <span
+                    key={item.localId}
+                    className={`attachment-chip ${item.status}`}
+                  >
+                    <Paperclip size={13} />
+                    <span className="attachment-name">{item.name}</span>
+                    {item.status === "uploading" && (
+                      <span className="attachment-state">Uploading…</span>
+                    )}
+                    {item.status === "failed" && (
+                      <span className="attachment-state">Failed</span>
+                    )}
+                    <button
+                      type="button"
+                      aria-label={`Remove ${item.name}`}
+                      onClick={() => removeAttachment(item.localId)}
+                    >
+                      <X size={13} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
             <label className="sr-only" htmlFor="question">
               Ask a claims question
             </label>
@@ -170,7 +291,7 @@ export function Chat({ user }: { user: Identity }) {
               maxLength={4000}
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
-              placeholder="Ask about a claim or your uploaded documents…"
+              placeholder="Ask about a claim number (e.g. CL-26-0004802), policy rule, or attached file…"
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
@@ -179,11 +300,27 @@ export function Chat({ user }: { user: Identity }) {
               }}
             />
             <div className="composer-bottom">
-              <a href={docs}>
-                <Plus size={17} />
-                Add documents
-              </a>
-              <span>Shift + Enter for a new line</span>
+              <button
+                type="button"
+                className="attach-button"
+                disabled={busy}
+                aria-label="Attach document or audio"
+                title="Attach file to reference in chat"
+                onClick={() => fileInput.current?.click()}
+              >
+                <Paperclip size={17} />
+                <span>Attach file</span>
+              </button>
+              <input
+                ref={fileInput}
+                type="file"
+                className="sr-only"
+                accept=".pdf,.png,.jpg,.jpeg,.webp,.docx,.xlsx,.csv,.txt,.md,.wav"
+                onChange={(e) => void attachFile(e.target.files?.[0])}
+              />
+              <span className="shortcut-hint">
+                Enter to send · Shift+Enter for new line
+              </span>
               <VoiceButton
                 disabled={busy}
                 onText={setQuestion}
@@ -192,59 +329,56 @@ export function Chat({ user }: { user: Identity }) {
               <button
                 className="send-button"
                 type="submit"
-                disabled={busy || !question.trim()}
+                disabled={busy || uploadingAttachment || !question.trim()}
                 aria-label="Send question"
               >
-                <ArrowUp size={19} />
+                <ArrowUp size={18} />
               </button>
             </div>
           </form>
+
           {error && (
             <div className="notice error" role="alert">
               {error}
             </div>
           )}
           <p className="composer-note">
-            Check source passages before relying on an answer. The assistant
-            cannot approve claims.
+            Attached files are saved to My uploads for this demo identity.
+            Verify source citations before acting.
           </p>
         </section>
-        <aside className="context-panel">
-          <span className="eyebrow">IN THIS WORKSPACE</span>
-          <h3>Evidence comes first.</h3>
-          <div className="context-item">
-            <span>01</span>
-            <div>
-              <strong>Bring your documents</strong>
-              <p>Policies, letters, spreadsheets and scanned images.</p>
-            </div>
-          </div>
-          <div className="context-item">
-            <span>02</span>
-            <div>
-              <strong>Ask in your own words</strong>
-              <p>Type a question or use the microphone.</p>
-            </div>
-          </div>
-          <div className="context-item">
-            <span>03</span>
-            <div>
-              <strong>See the source</strong>
-              <p>Inspect the passage behind each response.</p>
-            </div>
-          </div>
-          <a className="document-link" href={docs}>
-            <FileText size={18} />
-            Open document library
-            <ArrowUpRight size={16} />
-          </a>
-          <div className="demo-note">
-            DEMO WORKSPACE
-            <p>
-              Uses synthetic insurance data. The identity selector is for
-              testing, not secure sign-in.
+
+        <aside className="context-panel" aria-label="Workspace inspector">
+          <div className="inspector-block">
+            <h3>Active access scope</h3>
+            <p className="inspector-role">
+              <Shield size={15} />
+              <strong>{user.label}</strong>
             </p>
+            <p>{ROLE_SCOPE[user.role]}</p>
           </div>
+
+          <div className="inspector-block">
+            <h3>Latest sources</h3>
+            {latestReply?.sources.length ? (
+              <ul className="inspector-sources">
+                {latestReply.sources.map((src, idx) => (
+                  <li key={idx}>
+                    <FileText size={14} />
+                    <span>{src}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>Sources from your active reply appear here.</p>
+            )}
+          </div>
+
+          <a className="document-link" href={docs}>
+            <FileText size={17} />
+            Open my uploads
+            <ArrowUpRight size={15} />
+          </a>
         </aside>
       </div>
     </div>

@@ -512,7 +512,9 @@ async def ask(req: Ask):
                 active_claim_no,
             )
         return db_reply
-    upload_hits = await run_in_threadpool(store.search, question, req.user.id)
+    upload_hits = await run_in_threadpool(
+        store.search, question, req.user.id, req.document_ids
+    )
     corpus_hits = await run_in_threadpool(corpus.search, question, req.user.role)
     evidence = sorted(
         upload_hits + corpus_hits, key=lambda h: h["score"], reverse=True

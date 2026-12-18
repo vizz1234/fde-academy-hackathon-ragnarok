@@ -11,6 +11,13 @@ import {
 import { api } from "../api";
 import { identities, type Identity } from "../types";
 import { Dialog } from "./Dialog";
+
+type HealthState = {
+  rag: string;
+  ocr: boolean;
+  corpus?: { ready: number; failed: number };
+};
+
 export function Layout({
   page,
   user,
@@ -22,50 +29,83 @@ export function Layout({
   onUser: (u: Identity) => void;
   children: ReactNode;
 }) {
-  const [health, setHealth] = useState<{ rag: string; ocr: boolean } | null>(
-    null,
-  );
+  const [health, setHealth] = useState<HealthState | null>(null);
   const [help, setHelp] = useState(false);
+
   useEffect(() => {
-    api<{ rag: string; ocr: boolean }>("/health")
+    api<HealthState>("/health")
       .then(setHealth)
       .catch(() => setHealth(null));
   }, []);
+
   const documentsUrl = import.meta.env.DEV ? "/documents.html" : "/documents";
   const dataUrl = import.meta.env.DEV ? "/data.html" : "/data";
+  const pageTitle =
+    page === "chat"
+      ? "Assistant"
+      : page === "documents"
+        ? "My uploads"
+        : "Data explorer";
+
+  const avatarCode =
+    user.role === "customer"
+      ? "CU"
+      : user.role === "claims_manager"
+        ? "MG"
+        : "EX";
+
   return (
     <div className="workspace">
-      <aside className="sidebar">
-        <a className="brand" href="/">
-          <span className="brand-mark">
-            <ShieldCheck size={25} />
-          </span>
-          <span>
-            LaneSure<small>CLAIMS WORKSPACE</small>
-          </span>
-        </a>
-        <div className="nav-label">WORKSPACE</div>
+      <aside className="sidebar" aria-label="Primary navigation">
+        <div className="sidebar-head">
+          <a className="brand" href="/">
+            <span className="brand-mark">
+              <ShieldCheck size={22} />
+            </span>
+            <span>
+              LaneSure<small>Claims desk</small>
+            </span>
+          </a>
+          <button
+            className="mobile-help-btn"
+            aria-label="Workspace guide"
+            onClick={() => setHelp(true)}
+          >
+            <CircleHelp size={18} />
+          </button>
+        </div>
         <nav>
-          <a className={page === "chat" ? "active" : ""} href="/">
-            <MessageSquare size={19} />
-            Assistant<span>01</span>
+          <a
+            className={page === "chat" ? "active" : ""}
+            href="/"
+            aria-current={page === "chat" ? "page" : undefined}
+          >
+            <MessageSquare size={18} />
+            Assistant
           </a>
           <a
             className={page === "documents" ? "active" : ""}
             href={documentsUrl}
+            aria-current={page === "documents" ? "page" : undefined}
           >
-            <Files size={19} />
-            Documents<span>02</span>
+            <Files size={18} />
+            My uploads
           </a>
-          <a className={page === "data" ? "active" : ""} href={dataUrl}>
-            <Database size={19} />
-            Data explorer<span>03</span>
+          <a
+            className={page === "data" ? "active" : ""}
+            href={dataUrl}
+            aria-current={page === "data" ? "page" : undefined}
+          >
+            <Database size={18} />
+            Data explorer
           </a>
         </nav>
         <div className="sidebar-note">
-          <ShieldCheck size={22} />
-          <strong>Answers with evidence.</strong>
-          <p>Keep the conversation close to the source.</p>
+          <strong>Evidence-backed desk</strong>
+          <p>
+            Calculations run deterministically in code and cite the governing
+            clauses and records.
+          </p>
         </div>
         <div className="sidebar-bottom">
           <button onClick={() => setHelp(true)}>
@@ -73,39 +113,34 @@ export function Layout({
             Workspace guide
           </button>
           <a href="/docs" target="_blank" rel="noreferrer">
-            API documentation
+            API reference
             <ArrowUpRight size={15} />
           </a>
-          <span>RAGnarök / 2026</span>
         </div>
       </aside>
+
       <div className="main">
         <header className="topbar">
-          <div>
-            Workspace <span>/</span>{" "}
-            <strong>
-              {page === "chat"
-                ? "Assistant"
-                : page === "documents"
-                  ? "Documents"
-                  : "Data explorer"}
-            </strong>
+          <div className="breadcrumb">
+            <span>Workspace</span>
+            <span aria-hidden="true">/</span>
+            <strong>{pageTitle}</strong>
           </div>
           <div className="top-right">
             <span className="status">
               <i className={health ? "green" : ""} />
               {health
                 ? health.rag === "configured"
-                  ? "AI configured"
-                  : "Evidence mode"
+                  ? "AI synthesis active"
+                  : `Evidence mode${health.corpus ? ` · ${health.corpus.ready} docs` : ""}`
                 : "API unavailable"}
             </span>
             <div className="identity">
-              <span className="avatar">
-                {user.role === "customer" ? "CU" : "ST"}
+              <span className="avatar" aria-hidden="true">
+                {avatarCode}
               </span>
               <label>
-                <small>DEMO IDENTITY</small>
+                <span className="identity-caption">Demo identity</span>
                 <select
                   aria-label="Demo identity"
                   value={user.id}
@@ -120,36 +155,37 @@ export function Layout({
                   ))}
                 </select>
               </label>
-              <ChevronDown size={13} />
+              <ChevronDown size={14} aria-hidden="true" />
             </div>
           </div>
         </header>
+
         <main>{children}</main>
+
         <footer>
-          LaneSure General Insurance · Synthetic demonstration data
-          <span>Read-only claims access</span>
+          <span>LaneSure General Insurance · Synthetic hackathon data</span>
+          <span>Read-only claims database</span>
         </footer>
       </div>
+
       {help && (
-        <Dialog title="Your claims workspace" onClose={() => setHelp(false)}>
+        <Dialog title="LaneSure claims workspace" onClose={() => setHelp(false)}>
           <p>
-            Upload documents, check the extracted text, then ask questions about
-            your files. Citations show exactly where matching evidence was
-            found.
+            Ask about claims, policy clauses, or uploaded documents. Every
+            response cites the database tables or document passages used.
           </p>
           <p>
-            Voice input depends on your browser. Text chat always remains
-            available.
+            Role permissions are enforced per demo identity: customers see only
+            their own claims and public wordings, claims executives see masked
+            contact details, and claims managers can access SIU files.
           </p>
           <p>
-            This is a hackathon demo: the identity selector is not
-            authentication. Uploaded files belong to the selected demo identity.
-            Use synthetic data only.
+            Voice dictation and read-aloud depend on browser support; text input
+            is always available.
           </p>
           <p>
-            AI synthesis requires a configured RAG service. Without it, the
-            assistant displays matching excerpts. OCR is{" "}
-            {health?.ocr ? "available" : "not installed on this host"}.
+            This identity selector is for hackathon demonstration only, not
+            production authentication.
           </p>
         </Dialog>
       )}
