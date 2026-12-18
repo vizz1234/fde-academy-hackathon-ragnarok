@@ -17,6 +17,7 @@ export default defineConfig({
         chat: "index.html",
         documents: "documents.html",
         data: "data.html",
+        dashboard: "dashboard.html",
       },
     },
   },

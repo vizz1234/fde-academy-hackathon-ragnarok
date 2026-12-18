@@ -5,6 +5,7 @@ import { Boundary } from "./components/Boundary";
 import { Chat } from "./pages/Chat";
 import { Documents } from "./pages/Documents";
 import { DataExplorer } from "./pages/DataExplorer";
+import { Dashboard } from "./pages/Dashboard";
 import { identities, type Identity } from "./types";
 import "./styles.css";
 function App() {
@@ -35,6 +36,8 @@ function App() {
           <Documents user={user} />
         ) : page === "data" ? (
           <DataExplorer user={user} />
+        ) : page === "dashboard" ? (
+          <Dashboard user={user} />
         ) : (
           <Chat user={user} />
         )}

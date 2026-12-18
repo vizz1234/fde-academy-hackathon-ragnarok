@@ -22,3 +22,7 @@ class Reply(BaseModel):
     refused: bool = False
     mode: str = "rag"
     evidence: list[dict] = Field(default_factory=list)
+
+
+class RetrievalModeUpdate(BaseModel):
+    mode: Literal["hybrid_graph", "vectorless_ml", "vectorless_llm"]
