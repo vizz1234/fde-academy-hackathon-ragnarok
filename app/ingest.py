@@ -419,10 +419,17 @@ def _split_motor_claims_manual(path: str, fname: str) -> list[CanonicalChunk]:
     full_text = "\n".join(pages_txt)
 
     # Split into numbered sections (1.1 .. 17.3) and Annexures (Annexure A .. Annexure E)
-    pattern = re.compile(r"(?m)^(?:(\d{1,2}\.\d{1,2})\s*\n|(Annexure\s+[A-E])\s*:\s*([^\n]+))")
-    matches = list(pattern.finditer(full_text))
+    # Stop numbered section matching once Annexure A begins so Annexure C table cells ("7.3", "4.9", "9.4") aren't misread as section headers!
+    ann_start_m = re.search(r"(?m)^Annexure\s+A\s*:", full_text)
+    ann_boundary = ann_start_m.start() if ann_start_m else len(full_text)
+    sec_matches = list(re.finditer(r"(?m)^(\d{1,2}\.\d{1,2})\s*\n", full_text[:ann_boundary]))
+    ann_matches = list(re.finditer(r"(?m)^(Annexure\s+[A-E])\s*:\s*([^\n]+)", full_text))
+    matches = sorted(sec_matches + ann_matches, key=lambda m: m.start())
     chunks: list[CanonicalChunk] = []
     major_heading = ""
+
+    # Collect page-level † footnotes (e.g. page 5 footnote amending 7.3 via Annexure C)
+    footnotes = re.findall(r"(?m)^†\s*[^\n]+", full_text)
 
     for idx, m in enumerate(matches):
         start = m.start()
@@ -434,14 +441,22 @@ def _split_motor_claims_manual(path: str, fname: str) -> list[CanonicalChunk]:
         body = full_text[start:end].strip()
         body = re.sub(r"\n\d{1,2}\.\s+[A-Z][^\n]+\s*$", "", body).strip()
 
-        if m.group(1):
+        if m.re.pattern.startswith("(?m)^(\\d"):
             sec = m.group(1).strip()
             locator = f"section {sec}"
         else:
-            ann = re.sub(r"\s+", " ", m.group(2)).strip()
+            ann = re.sub(r"\s+", " ", m.group(1)).strip()
             locator = ann
 
+        # Attach page footnote † directly to any section containing † (e.g. section 7.3 -> Annexure C!)
+        if "†" in body and footnotes and not any(fn in body for fn in footnotes):
+            body += "\n" + "\n".join(footnotes)
+        # If a section mentions a capitalized defined term like "Metro City" or "night-time loss", record its definition cross-ref!
         c_claims, c_garages, c_cross = _extract_refs(body)
+        if "Metro City" in body and "section 1.14" not in c_cross:
+            c_cross.append("section 1.14")
+        if "night-time loss" in body.lower() and "section 1.16" not in c_cross:
+            c_cross.append("section 1.16")
         chunks.append(
             CanonicalChunk(
                 chunk_id=f"{fname}::{locator}",

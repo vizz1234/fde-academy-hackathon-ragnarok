@@ -30,10 +30,10 @@ CACHE_DB = os.path.join(CACHE_DIR, "llm_cache.sqlite3")
 _CACHE_LOCK = threading.Lock()
 
 DEFAULT_TEXT_CHAIN = [
-    ("https://openrouter.ai/api/v1", "nvidia/nemotron-3-ultra-550b-a55b:free", "OPENROUTER_API_KEY"),
-    ("https://openrouter.ai/api/v1", "nvidia/nemotron-3.5-lightning:free", "OPENROUTER_API_KEY"),
     ("https://openrouter.ai/api/v1", "google/gemma-4-26b-a4b-it:free", "OPENROUTER_API_KEY"),
-    ("https://openrouter.ai/api/v1", "liquid/lfm-3-1.7b:free", "OPENROUTER_API_KEY"),
+    ("https://openrouter.ai/api/v1", "nvidia/nemotron-3.5-lightning:free", "OPENROUTER_API_KEY"),
+    ("https://openrouter.ai/api/v1", "nvidia/nemotron-3-ultra-550b-a55b:free", "OPENROUTER_API_KEY"),
+    ("https://openrouter.ai/api/v1", "google/gemma-4-26b-a4b-it", "OPENROUTER_API_KEY"),
 ]
 
 DEFAULT_VISION_CHAIN = [
@@ -117,14 +117,14 @@ def _post_chat(
 def chat_text(
     prompt: str,
     system: str | None = None,
-    max_tokens: int = 700,
+    max_tokens: int = 1600,
     temperature: float = 0.0,
     json_mode: bool = False,
 ) -> str:
     if os.environ.get("LLM_MOCK"):
         return '{"answer": "MOCK", "value": null}' if json_mode else "MOCK"
 
-    key_hash = hashlib.sha256(f"text|{system or ''}|{json_mode}|{prompt}".encode("utf-8")).hexdigest()
+    key_hash = hashlib.sha256(f"text_v2|{system or ''}|{json_mode}|{prompt}".encode("utf-8")).hexdigest()
     cached = cache_get(key_hash)
     if cached is not None:
         return cached
@@ -139,34 +139,28 @@ def chat_text(
         api_key = os.environ.get(key_env, "")
         if key_env != "NONE" and not api_key:
             continue
+        # Ensure generous max_tokens >= 1600 for OpenRouter :free reasoning models so thinking tokens never truncate content!
+        eff_max_tokens = max(max_tokens, 1600) if "openrouter.ai" in base_url else max_tokens
         payload: dict[str, Any] = {
             "model": model,
             "messages": messages,
-            "max_tokens": max_tokens,
+            "max_tokens": eff_max_tokens,
             "temperature": temperature,
         }
-        if "openrouter.ai" in base_url:
+        if "openrouter.ai" in base_url and "nemotron" in model:
             payload["reasoning"] = {"effort": "low"}
-        if json_mode:
+        if json_mode and "openrouter.ai" not in base_url:
             payload["response_format"] = {"type": "json_object"}
         try:
-            out = _post_chat(base_url, api_key, payload, timeout=35)
+            out = _post_chat(base_url, api_key, payload, timeout=22)
             if out:
                 cache_put(key_hash, "text", model, out)
                 return out
             errors.append(f"{model}: empty")
         except urllib.error.HTTPError as e:
-            if json_mode and e.code == 400:
-                payload.pop("response_format", None)
-                try:
-                    out = _post_chat(base_url, api_key, payload, timeout=35)
-                    if out:
-                        cache_put(key_hash, "text", model, out)
-                        return out
-                except Exception as e2:
-                    errors.append(f"{model}: {type(e2).__name__}")
-                    continue
             errors.append(f"{model}: HTTP {e.code}")
+            if e.code == 429:
+                time.sleep(1.0)
         except Exception as e:
             errors.append(f"{model}: {type(e).__name__}")
     raise RuntimeError("All text models failed: " + "; ".join(errors))

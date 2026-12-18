@@ -287,9 +287,24 @@ class HybridLegalBrain:
                 seen_ids.add(rc.chunk.chunk_id)
                 selected.append(rc)
 
-        for rc in scored[:top_k]:
+        for rc in list(scored[:top_k]):
             _add_chunk(rc)
             ch = rc.chunk
+
+            # Walk A0: Normative Authority Conflict Detector!
+            # Whenever BOTH a Contract Wording/Add-on (rank 1) AND a subordinate Manual/SOP/FAQ/Brochure (rank 3-4) are retrieved,
+            # automatically pull Manual Section 2.1 ("The governing wording is the contract... governing wording prevails")!
+            if ch.authority_rank in (3, 4) and any(r2.chunk.authority_rank == 1 for r2 in scored[:top_k]):
+                for tidx in self.by_locator.get("section 2.1", []):
+                    tch = self.chunks[tidx]
+                    if tch.chunk_id not in seen_ids:
+                        _add_chunk(RetrievedChunk(tch, 0.05, 3.0, 0.94, rc.final_score + 0.02, "normative hierarchy section 2.1"))
+                # Also if Engine Protect P1 is retrieved, attach sibling P2 so the full EP contract wording is visible!
+                for r2 in scored[:top_k]:
+                    if r2.chunk.source_file == "03_Addon_Covers_Wording.pdf" and r2.chunk.locator == "clause P1":
+                        for tidx in self.by_locator.get("clause p2", []):
+                            if self.chunks[tidx].chunk_id not in seen_ids:
+                                _add_chunk(RetrievedChunk(self.chunks[tidx], 0.05, 2.5, 0.90, r2.final_score - 0.02, "sibling clause P2"))
 
             # Walk A: If a superseded/withdrawn circular was retrieved, walk forward to the active circular!
             if ch.doc_type == "circular":
@@ -317,36 +332,46 @@ class HybridLegalBrain:
                         )
                         seen_ids.add(target_ch.chunk_id)
 
-            # Walk B: If a Manual section is retrieved (e.g. section 7.3), pull any endorsements that amend it + referenced definitions/annexures!
+            # Walk B: If a Manual section is retrieved (e.g. section 7.3 or 1.26), pull any endorsements that amend it + referenced definitions/annexures!
             if ch.doc_type == "manual" and ch.locator.startswith("section "):
                 sec_num = ch.locator.replace("section ", "").strip()
-                # Check endorsements amending this section (e.g. E-07 approved, E-09 proposed)
+                # If towing definition 1.26 is retrieved, also ensure substantive towing rule 7.3 is attached!
+                if sec_num == "1.26":
+                    for tidx in self.by_locator.get("section 7.3", []):
+                        if self.chunks[tidx].chunk_id not in seen_ids:
+                            _add_chunk(RetrievedChunk(self.chunks[tidx], 0.05, 3.0, 0.95, rc.final_score + 0.05, "towing rule section 7.3"))
+                    sec_num = "7.3"
+                # Check endorsements amending this section (e.g. E-07 approved -> BOOST ABOVE base section!, E-09 proposed)
                 for idx_e, ech in enumerate(self.chunks):
                     if ech.doc_type == "endorsement" and f"section {sec_num}" in [x.lower() for x in ech.cross_refs]:
                         if ech.chunk_id not in seen_ids:
+                            boost = 0.12 if ech.status == "in_force" else 0.03
                             _add_chunk(
                                 RetrievedChunk(
                                     chunk=ech,
-                                    rrf_score=0.05,
-                                    rerank_logit=2.0,
-                                    system1_prob=0.88,
-                                    final_score=rc.final_score - 0.02,
-                                    via_graph=f"endorsement amending {ch.locator}",
+                                    rrf_score=0.06,
+                                    rerank_logit=3.5,
+                                    system1_prob=0.96,
+                                    final_score=rc.final_score + boost,
+                                    via_graph=f"endorsement amending section {sec_num}",
                                 )
                             )
-                # Also attach Annexure C if endorsements exist for this section, and cross-referenced sections (e.g. Metro City 1.14, Annexure E)
-                for xref in ch.cross_refs[:4]:
+                # Also attach cross-referenced sections (e.g. Metro City 1.14, Annexure C) right alongside!
+                xrefs_to_pull = list(ch.cross_refs[:5])
+                if sec_num == "7.3" and "section 1.14" not in [x.lower() for x in xrefs_to_pull]:
+                    xrefs_to_pull.insert(0, "section 1.14")
+                for xref in xrefs_to_pull:
                     for target_idx in self.by_locator.get(xref.lower(), []):
                         tch = self.chunks[target_idx]
                         if tch.source_file == ch.source_file and tch.chunk_id not in seen_ids:
                             _add_chunk(
                                 RetrievedChunk(
                                     chunk=tch,
-                                    rrf_score=0.04,
-                                    rerank_logit=1.5,
-                                    system1_prob=0.82,
-                                    final_score=rc.final_score - 0.04,
-                                    via_graph=f"cross-ref from {ch.locator}",
+                                    rrf_score=0.05,
+                                    rerank_logit=3.0,
+                                    system1_prob=0.94,
+                                    final_score=rc.final_score + 0.08,
+                                    via_graph=f"cross-ref from section {sec_num}",
                                 )
                             )
 
@@ -373,6 +398,14 @@ class HybridLegalBrain:
                             RetrievedChunk(tch, rc.rrf_score, rc.rerank_logit + 1.0, 0.92, rc.final_score + 0.2, "issued SOP over draft"),
                         )
                         seen_ids.add(tch.chunk_id)
+
+            # Walk F: If Surveyor Guidelines S1 (material classification) is retrieved for depreciation, attach Schedule A right next to it!
+            if ch.source_file == "05_Surveyor_Guidelines.pdf" and ch.locator == "clause S1":
+                target_ver = "v3" if asks_v3 else "v5"
+                for tidx in self.by_locator.get("schedule a", []):
+                    tch = self.chunks[tidx]
+                    if tch.version in (target_ver, "v4") and tch.chunk_id not in seen_ids:
+                        _add_chunk(RetrievedChunk(tch, 0.05, 3.5, 0.96, rc.final_score - 0.005, "cross-ref Schedule A from S1"))
 
             # Walk E: Sibling & Schedule Resolution for Add-on Wording (N1 <-> N2/N3) and Policy Wording (C3/C8 <-> Schedule A/B)
             if ch.doc_type == "addon" and ch.locator.startswith("clause N"):
