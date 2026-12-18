@@ -1,5 +1,6 @@
 """Read-only indexing and role-scoped search over LaneSure's built-in data room."""
 
+import os
 import json
 import re
 import sqlite3
@@ -146,6 +147,7 @@ def index_corpus(force: bool = False) -> dict:
                         allow_tracked_changes=True,
                         allow_formulas=True,
                         pdf_password=SIU_PDF_PASSWORD if level == "manager" else None,
+                        transcribe_audio=os.environ.get("CORPUS_TRANSCRIBE_AUDIO") == "1",
                     )
                     status = "ready"
                     message = f"{len(blocks)} searchable passages"

@@ -400,9 +400,14 @@ class WorkspaceTests(unittest.TestCase):
             w.setsampwidth(2)
             w.setframerate(8000)
             w.writeframes(b"\x00\x00" * 800)
-        wav_res = self.upload("sample.wav", wav_buf.getvalue()).json()
+        async def fake_transcript(path):
+            return "claim intimation was made on the same day"
+
+        # Audio is transcribed by the voice layer's speech service; here it is replaced so no network is used.
+        with patch("voice_ai.transcribe_file.transcribe_file", fake_transcript):
+            wav_res = self.upload("sample.wav", wav_buf.getvalue()).json()
         self.assertEqual(wav_res["status"], "ready")
-        self.assertEqual(wav_res["blocks"][0]["locator"], "audio 1")
+        self.assertTrue(wav_res["blocks"][0]["locator"].startswith("audio 1"))
 
         # 2. Built-in corpus handles tracked changes, formulas/hidden sheets, WAV, SIU, and unreadable PDF
         mgr_docs = {

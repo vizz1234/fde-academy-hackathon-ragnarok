@@ -1,6 +1,7 @@
 import logging
 import re
 import sqlite3
+import unicodedata
 import uuid
 from pathlib import Path
 from typing import Annotated
@@ -116,11 +117,20 @@ def data_page(
         raise HTTPException(404, str(exc)) from exc
 
 
+def clean_filename(filename: str | None) -> str:
+    """Base name only, without control or bidirectional characters (they can disguise a file type), at most 180
+    characters with the extension kept, so a long but genuine scan name is not refused as an unsupported type."""
+    base = Path((filename or "document").replace("\\", "/")).name
+    base = "".join(ch for ch in base if ch.isprintable() and unicodedata.category(ch) != "Cf").strip() or "document"
+    ext = Path(base).suffix[:12]
+    return (base[: 180 - len(ext)] + ext) if len(base) > 180 else base
+
+
 @app.post("/api/documents", status_code=201)
 async def upload(
     file: Annotated[UploadFile, File()], owner: Annotated[str, Depends(identity)]
 ):
-    name = Path((file.filename or "document").replace("\\", "/")).name[:180]
+    name = clean_filename(file.filename)
     ext = Path(name).suffix.lower()
     if ext not in TYPES:
         raise HTTPException(

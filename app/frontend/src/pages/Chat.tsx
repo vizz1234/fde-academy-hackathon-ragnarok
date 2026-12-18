@@ -117,7 +117,15 @@ export function Chat({ user }: { user: Identity }) {
   }
 
   function removeAttachment(localId: string) {
+    const removed = attachments.find((item) => item.localId === localId);
     setAttachments((list) => list.filter((item) => item.localId !== localId));
+    // An unsent attachment the user took back must not stay searchable.
+    if (removed?.id) {
+      api("/api/documents/" + removed.id, {
+        method: "DELETE",
+        headers: { "X-User-ID": user.id },
+      }).catch(() => setError("Could not remove the file from your documents."));
+    }
   }
 
   async function send(text = question): Promise<Reply | undefined> {
