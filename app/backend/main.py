@@ -629,17 +629,6 @@ async def internal_rag_endpoint(payload: dict, x_retrieval_mode: str | None = He
     return await run_in_threadpool(rag_engine.ask, ask_obj, x_retrieval_mode)
 
 
-# Also mount Voice AI (/voice, /voice/stt, /voice/tts, /voice/ask) on the React Workspace server!
-_REPO_ROOT = str(APP_DIR.parent)
-if _REPO_ROOT not in __import__("sys").path:
-    __import__("sys").path.insert(0, _REPO_ROOT)
-try:
-    from voice_ai.router import router as _voice_router
-    app.include_router(_voice_router)
-except Exception:
-    pass
-
-
 DIST = APP_DIR / "frontend" / "dist"
 if (DIST / "assets").exists():
     app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
