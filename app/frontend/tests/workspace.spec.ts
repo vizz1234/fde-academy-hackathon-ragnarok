@@ -1,0 +1,36 @@
+import { test, expect } from '@playwright/test';
+test('upload, preview, ask, cite, change identity and delete', async ({ page }) => {
+ const errors: string[] = [];
+ page.on('pageerror', e => errors.push(e.message));
+ await page.goto('http://127.0.0.1:8000');
+ await expect(page.getByRole('heading', { name: 'What can we help you understand?' })).toBeVisible();
+ await page.screenshot({path:'test-results/chat-desktop.png',fullPage:true});
+ await page.getByRole('link',{name:'Documents 02'}).click();
+ await expect(page).toHaveURL(/\/documents$/);
+ await page.locator('input[type=file]').setInputFiles({ name:'browser-test-policy.txt', mimeType:'text/plain', buffer:Buffer.from('Plastic depreciation is forty percent. This is a browser test document.') });
+ await expect(page.locator('.document-row').filter({hasText:'browser-test-policy.txt'})).toContainText('ready');
+ await page.getByRole('button',{name:'Preview browser-test-policy.txt',exact:true}).click();
+ await expect(page.getByRole('dialog')).toContainText('Plastic depreciation is forty percent.');
+ await page.getByRole('button',{name:'Close dialog'}).click();
+ await page.screenshot({path:'test-results/documents-desktop.png',fullPage:true});
+ await page.getByRole('link',{name:'Assistant 01'}).click();
+ await page.getByRole('textbox',{name:'Ask a claims question'}).fill('What is plastic depreciation?');
+ await page.getByRole('button',{name:'Send question',exact:true}).click();
+ await expect(page.locator('.answer-card')).toContainText('AI synthesis is not connected');
+ await expect(page.locator('blockquote')).toContainText('Plastic depreciation');
+ await page.getByRole('tab',{name:/Sources/}).click();
+ await expect(page.locator('.source-row')).toContainText('browser-test-policy.txt, paragraph 1');
+ await page.getByRole('link',{name:'Documents 02'}).click();
+ await page.getByLabel('Demo identity').selectOption('ST-003');
+ await expect(page.getByText('browser-test-policy.txt',{exact:true})).toHaveCount(0);
+ await page.getByLabel('Demo identity').selectOption('CU-11738');
+ await page.getByRole('button',{name:'Delete browser-test-policy.txt',exact:true}).click();
+ await page.getByRole('button',{name:'Delete document',exact:true}).click();
+ await expect(page.getByText('browser-test-policy.txt',{exact:true})).toHaveCount(0);
+ await page.setViewportSize({width:390,height:844});
+ await page.goto('http://127.0.0.1:8000');
+ await page.screenshot({path:'test-results/chat-mobile.png',fullPage:true});
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+ expect(errors).toEqual([]);
+});
+
