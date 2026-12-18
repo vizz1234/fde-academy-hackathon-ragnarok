@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Loader2, Mic } from "lucide-react";
 import { micMessage, sttMessage, transcribeBlob } from "./sttClient";
 import { voiceSupported } from "./useVoiceConversation";
+import { openStream, streamingSupported, type StreamHandle } from "./streamDictation";
 
 // Dictate button: tap to start, tap again to stop. While you speak, each phrase (ended by a short pause)
 // is sent to POST /voice/stt (Sarvam, then Groq) and its text is appended to the chat box straight away,
@@ -73,6 +74,8 @@ export function VoiceButton({
     lastLevelAt: 0,
     lastVoiceAny: 0,
     everSpoke: false,
+    source: null as MediaStreamAudioSourceNode | null,
+    rt: null as StreamHandle | null, // live socket (word-by-word text); null means the phrase-by-phrase fallback
   }).current;
   const cb = useRef({ onText, onError, onBusyChange });
   cb.current = { onText, onError, onBusyChange };
@@ -88,6 +91,7 @@ export function VoiceButton({
     r.ctx?.close().catch(() => undefined);
     r.ctx = null;
     r.analyser = null;
+    r.source = null;
     r.stream?.getTracks().forEach((t) => t.stop());
     r.stream = null;
     setLevel(0);
@@ -96,6 +100,8 @@ export function VoiceButton({
   // Drop everything: used on unmount, identity change, or when the button gets disabled mid-recording.
   function cancel() {
     r.token++;
+    r.rt?.cancel();
+    r.rt = null;
     r.aborts.forEach((c) => c.abort());
     r.aborts.clear();
     const seg = r.seg;
@@ -265,6 +271,11 @@ export function VoiceButton({
     r.timer = 0;
     setLevel(0);
     setP("transcribing");
+    if (r.rt) {
+      r.rt.stop(); // the server sends the last phrase, then "end" (handled in start()), which settles
+      releaseMic();
+      return;
+    }
     const seg = r.seg;
     if (seg && seg.rec.state === "recording") {
       seg.rec.stop(); // its onstop sends the last phrase, releases the mic and settles
@@ -293,10 +304,12 @@ export function VoiceButton({
       const now = Date.now();
       if (now - r.startedAt < 300) r.floor = Math.max(r.floor, rms); // room noise at the start
       const seg = r.seg;
-      if (seg && rms > Math.max(VOICE_RMS, r.floor * 2.5)) {
-        if (!seg.heard) seg.speechStart = now;
-        seg.heard = true;
-        seg.lastVoice = now;
+      if (rms > Math.max(VOICE_RMS, r.floor * 2.5)) {
+        if (seg) {
+          if (!seg.heard) seg.speechStart = now;
+          seg.heard = true;
+          seg.lastVoice = now;
+        }
         r.lastVoiceAny = now;
         r.everSpoke = true;
       }
@@ -367,17 +380,79 @@ export function VoiceButton({
           .webkitAudioContext;
       if (AC) {
         const ctx = new AC();
+        void ctx.resume();
         const an = ctx.createAnalyser();
         an.fftSize = 1024;
-        ctx.createMediaStreamSource(stream).connect(an);
+        const src = ctx.createMediaStreamSource(stream);
+        src.connect(an);
         r.ctx = ctx;
         r.analyser = an;
+        r.source = src;
       }
     } catch {
       r.ctx = null;
       r.analyser = null;
     }
     r.startedAt = Date.now();
+    // First choice: live word-by-word text over the socket. Any failure to open falls back to phrase-by-phrase.
+    if (r.ctx && r.source && streamingSupported()) {
+      try {
+        const handle = await openStream(r.ctx, r.source, {
+          onPartial: (t) => {
+            if (my !== r.token || !t.trim()) return;
+            r.lastVoiceAny = Date.now(); // the server heard speech: never idle-close while words are coming
+            r.everSpoke = true;
+            cb.current.onText(t.trim(), false);
+          },
+          onFinal: (t) => {
+            if (my !== r.token) return;
+            if (t.trim()) r.delivered++;
+            cb.current.onText(t.trim(), true);
+          },
+          onError: (code, fatal) => {
+            if (my !== r.token) return;
+            if (fatal) {
+              r.errored = true;
+              cb.current.onError(
+                code === "inactivity_timeout"
+                  ? "Microphone turned off because it was quiet for a while. Tap the mic to dictate again."
+                  : "Live speech recognition stopped. Tap the mic to try again.",
+              );
+            }
+          },
+          onEnd: (reason) => {
+            if (my !== r.token) return;
+            if (!r.finishing) {
+              // the server ended it (quiet for too long, time limit, or the connection dropped)
+              r.finishing = true;
+              if (reason === "idle" && !r.errored) {
+                r.errored = true;
+                cb.current.onError(
+                  "Microphone turned off because it was quiet for a while. Tap the mic to dictate again.",
+                );
+              } else if (reason === "limit" && !r.errored) {
+                r.errored = true;
+                cb.current.onError("Dictation stopped at the 5 minute limit. Tap the mic to continue.");
+              }
+            }
+            releaseMic();
+            r.rt = null;
+            settle(my);
+          },
+        });
+        if (my !== r.token) {
+          handle.cancel(); // cancelled while the socket was opening
+          return;
+        }
+        r.rt = handle;
+        setP("recording");
+        startMeter(my);
+        return;
+      } catch {
+        if (my !== r.token) return; // cancelled: nothing more to do
+        r.rt = null; // the socket could not open: use the phrase-by-phrase path below
+      }
+    }
     try {
       beginSegment(my);
     } catch (e) {

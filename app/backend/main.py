@@ -34,6 +34,9 @@ def _mount_voice():
         # Same process: /voice/ask forwards to this app's own /ask unless ASK_URL is set explicitly.
         os.environ.setdefault("ASK_URL", f"http://127.0.0.1:{os.getenv('PORT', '8000')}/ask")
         app.include_router(voice_router)
+        from voice_ai.realtime import router as voice_ws_router
+
+        app.include_router(voice_ws_router)  # live dictation socket: /voice/ws
     except Exception as e:  # noqa: BLE001
         log.warning("voice layer not mounted: %s", type(e).__name__)
 
