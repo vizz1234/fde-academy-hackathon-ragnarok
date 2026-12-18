@@ -10,8 +10,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import calculator, claims, corpus, data, memory, rag, store
-from .config import APP_DIR, MAX_BYTES, RAG_URL, STATE_DIR, TYPES, tesseract_path
+from . import blob_store, calculator, claims, corpus, data, db, memory, rag, store
+from .config import APP_DIR, MAX_BYTES, RAG_URL, TYPES, tesseract_path
 from .extraction import extract
 from .schemas import Ask, Reply
 
@@ -40,7 +40,8 @@ def health():
         "rag": "configured" if RAG_URL else "excerpt mode",
         "ocr": bool(tesseract_path()),
         "identity_mode": "hackathon_demo",
-        "storage": "local volume",
+        "storage": "gcs" if blob_store.is_online() else "local volume",
+        "database": "neon" if db.last_claims_source() == "neon" or db.is_postgres() else "sqlite",
         "corpus": corpus.stats(),
     }
 
@@ -62,10 +63,12 @@ def list_documents(owner: Annotated[str, Depends(identity)]):
 @app.get("/api/data/tables")
 def list_data_tables(owner: Annotated[str, Depends(identity)]):
     try:
-        return {"tables": data.tables(owner)}
+        return data.tables_with_source(owner)
     except PermissionError as exc:
         raise HTTPException(403, str(exc)) from exc
     except FileNotFoundError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except OSError as exc:
         raise HTTPException(503, str(exc)) from exc
 
 
@@ -86,6 +89,8 @@ def data_page(
         raise HTTPException(403, str(exc)) from exc
     except FileNotFoundError as exc:
         raise HTTPException(503, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(503, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc
 
@@ -104,16 +109,14 @@ async def upload(
         raise HTTPException(
             409, "This workspace allows 50 documents. Remove unused files first."
         )
-    data = await file.read(MAX_BYTES + 1)
+    raw_bytes = await file.read(MAX_BYTES + 1)
     await file.close()
-    if not data or len(data) > MAX_BYTES:
+    if not raw_bytes or len(raw_bytes) > MAX_BYTES:
         raise HTTPException(413, "Upload a non-empty file up to 10 MB.")
     doc_id = uuid.uuid4().hex
-    folder = STATE_DIR / "files"
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / (doc_id + ext)
-    path.write_bytes(data)
-    store.put(doc_id, owner, name, len(data))
+    blob_key = doc_id + ext
+    path = await run_in_threadpool(blob_store.stage_for_extraction, blob_key, raw_bytes)
+    store.put(doc_id, owner, name, len(raw_bytes))
     try:
         blocks = await run_in_threadpool(extract, path)
         store.finish(doc_id, "ready", f"{len(blocks)} searchable passages", blocks)
@@ -127,6 +130,8 @@ async def upload(
             "Could not read this file. Check the format or upload a readable copy.",
             [],
         )
+    finally:
+        await run_in_threadpool(blob_store.finish_staging, blob_key)
     return store.get(doc_id, owner)
 
 
@@ -143,9 +148,7 @@ def delete(doc_id: str, owner: Annotated[str, Depends(identity)]):
     doc = store.get(doc_id, owner)
     if not doc:
         raise HTTPException(404, "Document not found in this workspace.")
-    (STATE_DIR / "files" / (doc["id"] + Path(doc["name"]).suffix.lower())).unlink(
-        missing_ok=True
-    )
+    blob_store.delete_blob(doc["id"] + Path(doc["name"]).suffix.lower())
     store.remove(doc_id, owner)
 
 

@@ -2,58 +2,58 @@
 
 import json
 import re
-import sqlite3
-from contextlib import contextmanager
 
-from .config import STATE_DIR
+from . import db
 
-
-@contextmanager
-def connection():
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(STATE_DIR / "uploads.sqlite3", timeout=10)
-    db.row_factory = sqlite3.Row
-    db.execute("""CREATE TABLE IF NOT EXISTS documents (
+SQLITE_DDL = [
+    """CREATE TABLE IF NOT EXISTS documents (
         id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL,
         size INTEGER NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL,
-        blocks TEXT NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
-    try:
-        yield db
-        db.commit()
-    finally:
-        db.close()
+        blocks TEXT NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"""
+]
+
+PG_DDL = [
+    """CREATE TABLE IF NOT EXISTS documents (
+        id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL,
+        size INTEGER NOT NULL, status TEXT NOT NULL, message TEXT NOT NULL,
+        blocks TEXT NOT NULL, created TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT))"""
+]
+
+
+def connection():
+    return db.state_connection("uploads.sqlite3", "uploads", SQLITE_DDL, PG_DDL)
 
 
 def put(doc_id, owner, name, size):
-    with connection() as db:
-        db.execute(
+    with connection() as conn:
+        conn.execute(
             "INSERT INTO documents(id,owner,name,size,status,message,blocks) VALUES(?,?,?,?,?,?,?)",
             (doc_id, owner, name, size, "processing", "Extracting document", "[]"),
         )
 
 
 def finish(doc_id, status, message, blocks):
-    with connection() as db:
-        db.execute(
+    with connection() as conn:
+        conn.execute(
             "UPDATE documents SET status=?,message=?,blocks=? WHERE id=?",
             (status, message, json.dumps(blocks), doc_id),
         )
 
 
 def documents(owner):
-    with connection() as db:
+    with connection() as conn:
         return [
             dict(r)
-            for r in db.execute(
+            for r in conn.execute(
                 "SELECT id,name,size,status,message,created FROM documents WHERE owner=? ORDER BY created DESC",
                 (owner,),
-            )
+            ).fetchall()
         ]
 
 
 def get(doc_id, owner):
-    with connection() as db:
-        row = db.execute(
+    with connection() as conn:
+        row = conn.execute(
             "SELECT * FROM documents WHERE id=? AND owner=?", (doc_id, owner)
         ).fetchone()
     if not row:
@@ -64,8 +64,8 @@ def get(doc_id, owner):
 
 
 def remove(doc_id, owner):
-    with connection() as db:
-        db.execute("DELETE FROM documents WHERE id=? AND owner=?", (doc_id, owner))
+    with connection() as conn:
+        conn.execute("DELETE FROM documents WHERE id=? AND owner=?", (doc_id, owner))
 
 
 def search(question, owner, document_ids: list[str] | None = None):
@@ -81,8 +81,8 @@ def search(question, owner, document_ids: list[str] | None = None):
         "can",
     }
     attached = set(document_ids or [])
-    with connection() as db:
-        rows = db.execute(
+    with connection() as conn:
+        rows = conn.execute(
             "SELECT id,name,blocks FROM documents WHERE owner=? AND status='ready'",
             (owner,),
         ).fetchall()
