@@ -561,10 +561,10 @@ def ask(req: Ask) -> dict[str, Any]:
     else:
         raw_sources = []
 
-    # Merge essential deterministic sources (e.g. governing wording / bulletin / written authorisation / database) if omitted by LLM
+    # Merge essential deterministic sources (including exact deciding clauses like E4, C7, N3, C4A, bulletins, written authorisations) if omitted by LLM
     for ds in deterministic_sources:
-        ds_stem = ds.split(",")[0].strip().lower()
-        if not any(ds_stem in rs.lower() for rs in raw_sources):
+        ds_norm = ds.lower().strip()
+        if not any(ds_norm in rs.lower() for rs in raw_sources):
             raw_sources.append(ds)
 
     if not raw_sources and val != "not_found":

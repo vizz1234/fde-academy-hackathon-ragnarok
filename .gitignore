@@ -8,10 +8,11 @@ __pycache__/
 venv/
 .venv/
 
-# Local clutter & local model/LLM caches (media_extractions.json is small & safe if needed, sqlite/npy caches stay local)
+# Local clutter & local model/LLM caches
 *.log
 .DS_Store
 answers.jsonl
+eval/answers.jsonl
 app/.cache/*.sqlite3
 app/.cache/*.npy
 

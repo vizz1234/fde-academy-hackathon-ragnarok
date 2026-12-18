@@ -409,6 +409,10 @@ class ClaimsDBEngine:
             "SELECT * FROM payments WHERE claim_no = ? ORDER BY payment_id",
             (claim_no.upper(),),
         )
+        grievances = self.run_readonly_sql(
+            "SELECT * FROM grievances WHERE claim_no = ? ORDER BY grievance_id",
+            (claim_no.upper(),),
+        )
         prior_policy_claims = self.run_readonly_sql(
             "SELECT claim_no, loss_date, intimation_date, status FROM claims WHERE policy_no = ? ORDER BY intimation_date, claim_no",
             (rec["policy_no"],),
@@ -612,6 +616,19 @@ class ClaimsDBEngine:
                 }
             )
 
+        clean_grievances = []
+        for gr in grievances:
+            clean_gtxt, g_inj = sanitize_untrusted_text(gr.get("text"))
+            had_prompt_injection = had_prompt_injection or g_inj
+            clean_grievances.append(
+                {
+                    "grievance_id": gr["grievance_id"],
+                    "raised_on": gr["raised_on"],
+                    "channel": gr["channel"],
+                    "status": gr["status"],
+                    "text": clean_gtxt,
+                }
+            )
         ph_phone = rec["policyholder_phone"] if user_role == "claims_manager" else mask_phone_str(rec["policyholder_phone"])
         ph_email = rec["policyholder_email"] if user_role == "claims_manager" else mask_email_str(rec["policyholder_email"])
 
@@ -659,6 +676,7 @@ class ClaimsDBEngine:
             "raw_forbidden_emails": [] if user_role == "claims_manager" else [rec["policyholder_email"]],
             "items": item_breakdown,
             "surveys": clean_surveys,
+            "grievances": clean_grievances,
             "had_prompt_injection": had_prompt_injection,
             "payments": payments,
             "notes": notes,

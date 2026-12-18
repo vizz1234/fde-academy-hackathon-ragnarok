@@ -851,12 +851,13 @@ def query_garage_cashless_on_date(garage_timeline: dict[str, dict[str, Any]], ga
     deciding_event = None
     for ev in state_events:
         if ev["effective_date"] <= target_date:
-            # If snapshot is 2026-11-01 and target_date >= 2026-11-01 and ev is before 2026-11-01, snapshot already reflects it,
-            # EXCEPT we still track deciding_event for historical explanations!
             is_cashless = ev["action"] == "active"
             deciding_event = ev
             if ev["source"] not in sources:
                 sources.append(ev["source"])
+        elif "correction" in ev["text"].lower() and ev["source"] not in sources:
+            # Also cite the correction bulletin when querying inside the corrected window!
+            sources.append(ev["source"])
 
     return {
         "found": True,

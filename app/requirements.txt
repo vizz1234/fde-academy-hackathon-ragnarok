@@ -9,7 +9,7 @@ openpyxl
 cryptography
 pillow
 pytesseract
-opencv-python
+opencv-python-headless
 rapidocr-onnxruntime
 faster-whisper
 fastembed
