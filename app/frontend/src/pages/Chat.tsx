@@ -5,12 +5,17 @@ import {
   FileText,
   Shield,
   Paperclip,
+  AudioLines,
   X,
 } from "lucide-react";
 import { api } from "../api";
 import type { DocumentRecord, Identity, Reply } from "../types";
 import { VoiceButton } from "../components/VoiceButton";
 import { AnswerCard } from "../components/AnswerCard";
+import {
+  useVoiceConversation,
+  voiceSupported,
+} from "../components/useVoiceConversation";
 
 type Attachment = {
   localId: string;
@@ -24,6 +29,7 @@ type Turn = {
   question: string;
   attachments?: string[];
   reply?: Reply;
+  localAnswer?: string; // spoken small talk, not from /ask
   error?: string;
 };
 
@@ -111,15 +117,23 @@ export function Chat({ user }: { user: Identity }) {
   }
 
   function removeAttachment(localId: string) {
+    const removed = attachments.find((item) => item.localId === localId);
     setAttachments((list) => list.filter((item) => item.localId !== localId));
+    // An unsent attachment the user took back must not stay searchable.
+    if (removed?.id) {
+      api("/api/documents/" + removed.id, {
+        method: "DELETE",
+        headers: { "X-User-ID": user.id },
+      }).catch(() => setError("Could not remove the file from your documents."));
+    }
   }
 
-  async function send(text = question) {
+  async function send(text = question): Promise<Reply | undefined> {
     const readyAttachments = attachments.filter(
       (item) => item.status === "ready" && item.id,
     );
     const hasUploading = attachments.some((item) => item.status === "uploading");
-    if (!text.trim() || busy || hasUploading) return;
+    if (!text.trim() || busy || hasUploading) return undefined;
 
     setError("");
     setBusy(true);
@@ -151,6 +165,7 @@ export function Chat({ user }: { user: Identity }) {
       setTurns((t) =>
         t.map((turn, i) => (i === t.length - 1 ? { ...turn, reply } : turn)),
       );
+      return reply;
     } catch (e) {
       const message =
         e instanceof Error && e.name === "AbortError"
@@ -163,11 +178,27 @@ export function Chat({ user }: { user: Identity }) {
           i === t.length - 1 ? { ...turn, error: message } : turn,
         ),
       );
+      return undefined;
     } finally {
       clearTimeout(timeout);
       setBusy(false);
     }
   }
+
+  // Hands-free voice conversation: the transcript goes through the same send() as typed questions.
+  const voice = useVoiceConversation(
+    (text) => send(text),
+    (text, answer) =>
+      setTurns((t) => [...t, { question: text, localAnswer: answer }]),
+    user.id,
+  );
+  const talking = voice.state !== "off";
+  const VOICE_LABEL: Record<string, string> = {
+    listening: "Listening… just speak, I'll answer when you pause.",
+    transcribing: "Transcribing…",
+    thinking: "Checking claims records…",
+    speaking: "Speaking… talk over me to interrupt.",
+  };
 
   const docs = import.meta.env.DEV ? "/documents.html" : "/documents";
   const latestReply = [...turns].reverse().find((t) => t.reply)?.reply;
@@ -226,6 +257,9 @@ export function Chat({ user }: { user: Identity }) {
                     <div>{turn.question}</div>
                   </div>
                   {turn.reply && <AnswerCard reply={turn.reply} />}
+                  {turn.localAnswer && (
+                    <div className="local-answer">{turn.localAnswer}</div>
+                  )}
                   {turn.error && (
                     <div className="notice error" role="alert">
                       {turn.error}
@@ -299,6 +333,23 @@ export function Chat({ user }: { user: Identity }) {
                 }
               }}
             />
+            {talking && (
+              <div className="voice-bar" role="status" aria-live="polite">
+                <span className={"voice-dot " + voice.state} />
+                <span>{VOICE_LABEL[voice.state]}</span>
+                {(voice.state === "listening" || voice.state === "speaking") && (
+                  <span
+                    className="voice-meter"
+                    title="Microphone level: it should move when you speak"
+                  >
+                    <span style={{ width: `${Math.round(voice.level * 100)}%` }} />
+                  </span>
+                )}
+                <button type="button" onClick={voice.stop}>
+                  End conversation
+                </button>
+              </div>
+            )}
             <div className="composer-bottom">
               <button
                 type="button"
@@ -327,6 +378,23 @@ export function Chat({ user }: { user: Identity }) {
                 onError={setError}
               />
               <button
+                type="button"
+                className={"icon-button " + (talking ? "recording" : "")}
+                disabled={!voiceSupported() || (busy && !talking)}
+                onClick={voice.toggle}
+                title={
+                  voiceSupported()
+                    ? "Talk with the assistant (hands-free, you can interrupt)"
+                    : "Voice conversation needs a browser with microphone access. Try Chrome."
+                }
+                aria-label={
+                  talking ? "End voice conversation" : "Start voice conversation"
+                }
+                aria-pressed={talking}
+              >
+                <AudioLines size={19} />
+              </button>
+              <button
                 className="send-button"
                 type="submit"
                 disabled={busy || uploadingAttachment || !question.trim()}
@@ -340,6 +408,11 @@ export function Chat({ user }: { user: Identity }) {
           {error && (
             <div className="notice error" role="alert">
               {error}
+            </div>
+          )}
+          {voice.note && (
+            <div className="notice" role="status">
+              {voice.note}
             </div>
           )}
           <p className="composer-note">

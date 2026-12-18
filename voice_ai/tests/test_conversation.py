@@ -83,10 +83,10 @@ async def test_empty_answer_is_not_sent_to_the_model(monkeypatch):
 
 def test_speech_endpoint(client, monkeypatch):
     async def fake(messages):
-        return "Sure. You must report within 48 hours of the loss."
+        return "You need to report within 48 hours of the loss."
     monkeypatch.setattr(engines, "chat", fake)
     r = client.post("/voice/speech", json={"question": "How soon?", "answer": "Report within 48 hours of the loss.", "lang": "en-IN"})
-    assert r.status_code == 200 and r.json()["speech"].startswith("Sure") and r.json()["source"] == "rewrite"
+    assert r.status_code == 200 and r.json()["speech"].startswith("You need to") and r.json()["source"] == "rewrite"
 
 
 def test_speech_endpoint_validates(client):
@@ -102,3 +102,27 @@ def test_chat_never_logs_or_leaks_keys(client, monkeypatch, keys):
     assert r.status_code == 200 and r.json()["source"] == "original"
     for v in keys.values():
         assert v not in r.text
+
+
+@pytest.mark.parametrize("spoken, expected", [
+    ("Hey, just wanted to let you know that the status of claim CL-26-0001184 is settled.",
+     "The status of claim CL-26-0001184 is settled."),
+    ("Hey, just to let you know, there are 70 claims in referred status.", "There are 70 claims in referred status."),
+    ("Sure! Plastic parts are depreciated at 40%.", "Plastic parts are depreciated at 40%."),
+    ("Hi there, your claim is settled.", "Your claim is settled."),
+    ("The claim is settled.", "The claim is settled."),
+    ("Hello Kitty Motors is the garage on claim CL-26-0001184.", "Hello Kitty Motors is the garage on claim CL-26-0001184."),
+])
+def test_filler_openers_are_removed_but_content_is_kept(spoken, expected):
+    assert conversation.strip_opener(spoken) == expected
+
+
+@pytest.mark.asyncio
+async def test_rewrite_with_a_greeting_is_spoken_without_it(monkeypatch):
+    async def fake_chat(messages, **kw):
+        return "Hey, just wanted to let you know that you have 70 claims in referred status."
+
+    monkeypatch.setattr(engines, "chat", fake_chat)
+    out = await conversation.conversational("How many?", "You have 70 claims in referred status.", "en-IN")
+    assert out["source"] == "rewrite"
+    assert out["speech"] == "You have 70 claims in referred status."

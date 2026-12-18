@@ -220,12 +220,12 @@ GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 CHAT_MODEL_DEFAULT = "openai/gpt-oss-20b"
 
 
-async def chat(messages) -> str:
+async def chat(messages, max_tokens: int = 700, temperature: float = 0.4) -> str:
     """One short completion on Groq, used only to re-phrase an answer for speech. Raises ChatUnavailable."""
     if not _key("GROQ_API_KEY"):
         raise ChatUnavailable("no chat model configured")
     body = {"model": os.environ.get("VOICE_CHAT_MODEL", CHAT_MODEL_DEFAULT), "messages": messages,
-            "temperature": 0.4, "max_tokens": 700}
+            "temperature": temperature, "max_tokens": max_tokens}
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=6.0)) as c:
             r = await c.post(GROQ_CHAT_URL, headers={"Authorization": "Bearer " + _key("GROQ_API_KEY")}, json=body)

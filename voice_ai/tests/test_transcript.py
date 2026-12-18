@@ -1,7 +1,7 @@
 """Transcript clean-up: lossless ID normalising (EC-12, EC-15, EC-17), domain aliases, and 'is there any speech'."""
 import pytest
 
-from voice_ai.transcript import has_speech, normalise_transcript
+from voice_ai.transcript import has_speech, is_hallucination, normalise_transcript
 
 
 @pytest.mark.parametrize("heard,expected", [
@@ -136,3 +136,13 @@ def test_a_real_interruption_is_not_echo():
 def test_echo_needs_something_spoken():
     assert is_echo_of("hello there", "") is False
     assert is_echo_of("", "some answer") is False
+
+
+@pytest.mark.parametrize("junk", ["and the", "And the.", "the", "of the", "and", "to the", "और", "और का", "तो और"])
+def test_stray_function_words_are_noise_not_a_question(junk):
+    assert is_hallucination(junk) is True
+
+
+@pytest.mark.parametrize("real", ["and the deductible", "the claim", "what about the policy", "और डिडक्टिबल"])
+def test_function_words_with_content_are_kept(real):
+    assert is_hallucination(real) is False
