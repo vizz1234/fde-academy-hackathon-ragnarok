@@ -181,5 +181,18 @@ async def test_punctuation_only_transcript_falls_through(mock, keys):
 
 async def test_punctuation_only_from_every_engine_is_unavailable(mock, keys):
     route_all(mock, resp(200, {"transcript": ". ", "text": ". "}), resp(200, {"text": "..."}))
-    with pytest.raises(SttUnavailable):
+    with pytest.raises(engines.SttNoSpeech):
+        await engines.transcribe(AUDIO, "a.webm", "en")
+
+
+async def test_hallucinated_transcript_falls_through(mock, keys):
+    """Silence or noise often comes back as 'Thank you.' from Whisper: it is not speech, so the next engine is tried."""
+    route_all(mock, resp(200, {"transcript": "Thank you.", "text": "Thank you."}), resp(200, OK_GROQ))
+    r = await engines.transcribe(AUDIO, "a.webm", "en")
+    assert r["text"] == "my claim status"
+
+
+async def test_hallucination_from_every_engine_is_unavailable(mock, keys):
+    route_all(mock, resp(200, {"transcript": "Thanks for watching!", "text": "Thanks for watching!"}), resp(200, {"text": "you"}))
+    with pytest.raises(engines.SttNoSpeech):
         await engines.transcribe(AUDIO, "a.webm", "en")

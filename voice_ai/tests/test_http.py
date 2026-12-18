@@ -239,3 +239,81 @@ def test_stt_fixes_nil_dep_mishearing(client, monkeypatch):
         return {"text": "agar nil depth hai", "engine": "sarvam"}
     monkeypatch.setattr(engines, "transcribe", fake)
     assert stt(client).json()["text"] == "agar Nil Dep hai"
+
+
+def test_page_is_hands_free(client):
+    """One tap starts listening, silence ends it, the question is sent, the reply is spoken, then it listens again."""
+    html = client.get("/voice").text
+    for needle in ("watchSilence", "SILENCE_MS", "listenAgain", 'id="conv"', 'id="auto" checked'):
+        assert needle in html
+
+
+# ---- human-like conversation: a spoken acknowledgement while the answer is being worked out
+def test_ack_returns_audio_and_is_cached(client, monkeypatch):
+    from voice_ai import router
+    router._ACK_CACHE.clear()
+    calls = []
+
+    async def fake(text, lang):
+        calls.append(text)
+        return b"AUDIO", "audio/mpeg"
+    monkeypatch.setattr(engines, "synthesize", fake)
+    r1 = client.get("/voice/ack?lang=en-IN&n=0")
+    r2 = client.get("/voice/ack?lang=en-IN&n=0")
+    assert r1.status_code == 200 and r1.content == b"AUDIO" and r2.content == b"AUDIO"
+    assert len(calls) == 1                      # the second request came from the cache, no second TTS charge
+
+
+def test_ack_phrases_are_fixed_and_safe(client, monkeypatch):
+    from voice_ai import router
+    router._ACK_CACHE.clear()
+    seen = []
+
+    async def fake(text, lang):
+        seen.append((text, lang))
+        return b"x", "audio/mpeg"
+    monkeypatch.setattr(engines, "synthesize", fake)
+    client.get("/voice/ack?lang=hi-IN&n=1")
+    client.get("/voice/ack?lang=xx&n=999")     # unknown language and index fall back, never an error
+    assert all(t and len(t) < 60 and not any(c.isdigit() for c in t) for t, _ in seen)
+    assert seen[0][1] == "hi-IN" and seen[1][1] == "en-IN"
+
+
+def test_ack_unavailable_is_204_not_error(client, monkeypatch):
+    from voice_ai import router
+    router._ACK_CACHE.clear()
+
+    async def boom(text, lang):
+        raise engines.TtsUnavailable("down")
+    monkeypatch.setattr(engines, "synthesize", boom)
+    assert client.get("/voice/ack?lang=en-IN&n=0").status_code == 204
+
+
+def test_long_answers_are_not_clipped_to_a_few_sentences():
+    from voice_ai.speech_text import to_speakable
+    text = " ".join(f"Sentence number {i} explains one more step of the calculation." for i in range(20))
+    spoken = to_speakable(text, "en-IN")
+    assert len(spoken) > 900 and spoken.count("Sentence") >= 14
+
+
+def test_page_plays_an_acknowledgement_for_voice_questions(client):
+    html = client.get("/voice").text
+    assert "playAck" in html and "/ack?lang=" in html
+
+
+def test_page_supports_interrupting_the_assistant(client):
+    """While the assistant speaks the page watches the mic and stops speaking when the person starts talking."""
+    html = client.get("/voice").text
+    for needle in ("startBargeIn", "interrupt()", "BARGE_MS", "echoCancellation: true"):
+        assert needle in html
+
+
+def test_page_ignores_echo_and_false_interruptions(client):
+    html = client.get("/voice").text
+    for needle in ("looksLikeEcho", "resumeAfterFalseTrigger"):
+        assert needle in html
+
+
+def test_page_speaks_the_conversational_wording_but_shows_the_original(client):
+    html = client.get("/voice").text
+    assert "spokenFor" in html and "/speech" in html

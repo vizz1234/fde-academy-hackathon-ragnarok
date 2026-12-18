@@ -28,3 +28,42 @@ def normalise_transcript(text) -> str:
 def has_speech(text) -> bool:
     """False for an empty transcript or one made only of punctuation (a silent clip often comes back as '.')."""
     return isinstance(text, str) and any(c.isalnum() for c in text)
+
+
+# What speech-to-text models invent from silence, background noise or music (Whisper is the usual culprit).
+_NOISE_PHRASES = {
+    "thank you", "thanks", "thank you very much", "thanks for watching", "thank you for watching", "you", "bye",
+    "bye bye", "goodbye", "okay", "ok", "mm", "mmm", "hmm", "uh", "um", "uhh", "ah", "oh", "music", "silence",
+    "applause", "laughter", "धन्यवाद", "शुक्रिया", "नमस्कार",
+}
+_NOISE_PREFIXES = ("subtitles by", "subtitled by", "thanks for watching", "thank you for watching", "please subscribe",
+                   "like and subscribe", "transcribed by", "captions by")
+
+
+def _words(text: str):
+    return re.findall(r"(?:[^\W_]|[\u0900-\u0963\u0966-\u097F])+", (text or "").lower())  # Devanagari marks count, the danda does not
+
+
+def is_hallucination(text) -> bool:
+    """True for a transcript that is almost certainly not something a person said to the assistant."""
+    if not isinstance(text, str):
+        return True
+    t = text.strip()
+    if not has_speech(t):
+        return True
+    if re.fullmatch(r"[\[\(\{][^\]\)\}]*[\]\)\}]", t):
+        return True  # "[Music]", "(silence)"
+    words = " ".join(_words(t))
+    if not words:
+        return True
+    if words in _NOISE_PHRASES:
+        return True
+    return any(words.startswith(p) for p in _NOISE_PREFIXES)
+
+
+def is_echo_of(text, spoken) -> bool:
+    """True when the microphone picked up the assistant's own voice: nearly every word is in what it just said."""
+    a, b = _words(text), set(_words(spoken))
+    if len(a) < 3 or not b:
+        return False
+    return sum(1 for w in a if w in b) / len(a) >= 0.8

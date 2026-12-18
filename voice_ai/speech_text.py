@@ -4,7 +4,7 @@ No arithmetic, rounding or source-adding happens here (EC-19, EC-49). Numbers ar
 """
 import re
 
-MAX_SPOKEN_CHARS = 600
+MAX_SPOKEN_CHARS = 1600  # a full, natural answer; Sarvam takes 2,500 per request
 _FILE_EXT = r"(?:pdf|docx?|xlsx?|csv|md|txt|jpe?g|png|wav|mp3|db|sql)"
 _ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
          "seventeen eighteen nineteen").split()

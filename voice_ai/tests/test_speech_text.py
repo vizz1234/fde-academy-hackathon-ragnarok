@@ -70,7 +70,7 @@ def test_markdown_removed():
 def test_length_cap_at_sentence_boundary():
     text = " ".join(f"This is sentence number {i} about the claim." for i in range(80))
     out = to_speakable(text)
-    assert len(out) <= 650
+    assert len(out) <= 1650  # a full, natural spoken answer (limit raised from 600 on purpose)
     assert out.rstrip().endswith((".", "!", "?"))
 
 

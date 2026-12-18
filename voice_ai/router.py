@@ -21,7 +21,7 @@ import httpx
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
-from voice_ai import engines
+from voice_ai import conversation, engines
 from voice_ai.speech_text import sources_for_screen, to_speakable
 from voice_ai.transcript import normalise_transcript
 
@@ -82,6 +82,8 @@ async def stt(audio: UploadFile = File(...), language: str = Form("")):
     lang = (language or "").split("-")[0].strip() or None  # "hi-IN" -> "hi"
     try:
         res = await engines.transcribe(data, name, lang)
+    except engines.SttNoSpeech:
+        return {"text": "", "engine": None}  # silence or noise: not an error, the page just keeps listening
     except engines.SttUnavailable as e:
         log.warning("stt unavailable after %s", ",".join(e.engines))
         raise HTTPException(503, "speech-to-text unavailable, please type your question")
@@ -155,6 +157,42 @@ async def tts(payload: dict):
         log.warning("tts unavailable: %s", type(e).__name__)
         raise HTTPException(503, "text-to-speech unavailable")
     return Response(content=audio, media_type=mime)
+
+
+# Short fixed phrases, spoken right after a question is sent, like a person saying "sure, let me check".
+# Fixed text (no numbers, no user data) is synthesised once per phrase and kept in memory, so it costs one call.
+_ACKS = {
+    "en-IN": ["Sure, let me check that for you.", "Okay, one moment while I look that up.", "Right, give me a second."],
+    "hi-IN": ["ठीक है, मैं अभी देखती हूँ।", "जी, एक पल रुकिए, मैं चेक करती हूँ।", "अच्छा, ज़रा देखने दीजिए।"],
+}
+_ACK_CACHE: dict = {}
+
+
+@router.get("/voice/ack")
+async def ack(lang: str = "en-IN", n: int = 0):
+    lang = lang if lang in _ACKS else "en-IN"
+    phrases = _ACKS[lang]
+    text = phrases[n % len(phrases)] if n >= 0 else phrases[0]
+    key = (lang, text)
+    if key not in _ACK_CACHE:
+        try:
+            _ACK_CACHE[key] = await engines.synthesize(text, lang)
+        except Exception as e:
+            log.warning("ack tts unavailable: %s", type(e).__name__)
+            return Response(status_code=204)  # no acknowledgement is better than an error
+    audio, mime = _ACK_CACHE[key]
+    return Response(content=audio, media_type=mime)
+
+
+@router.post("/voice/speech")
+async def speech(payload: dict):
+    """Turn a written /ask answer into natural spoken wording. Facts are checked in code; on any doubt the
+    original wording comes back. The screen always shows the original answer."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("answer"), str) or not payload["answer"].strip():
+        raise HTTPException(400, "answer is required")
+    q = payload.get("question") if isinstance(payload.get("question"), str) else ""
+    lang = payload.get("lang") if isinstance(payload.get("lang"), str) else "en-IN"
+    return await conversation.conversational(q, payload["answer"][:MAX_TTS_INPUT], lang)
 
 
 @router.post("/voice/speakable")

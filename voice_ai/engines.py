@@ -13,7 +13,7 @@ from pathlib import Path
 
 import httpx
 
-from voice_ai.transcript import has_speech
+from voice_ai.transcript import has_speech, is_hallucination
 
 log = logging.getLogger("voice_ai.engines")
 
@@ -34,6 +34,18 @@ _MIME = {".webm": "audio/webm", ".ogg": "audio/ogg", ".wav": "audio/wav", ".mp3"
          ".m4a": "audio/mp4", ".mp4": "audio/mp4", ".flac": "audio/flac", ".aac": "audio/aac"}
 _local_lock = threading.Lock()
 _local_model = None
+
+
+class ChatUnavailable(Exception):
+    """The re-phrasing model failed. The caller falls back to the original wording."""
+
+
+class SttNoSpeech(Exception):
+    """The engines answered, but only with silence or noise (or made-up words). Not an outage."""
+
+    def __init__(self, engines=()):
+        self.engines = list(engines)
+        super().__init__("no speech heard")
 
 
 class SttUnavailable(Exception):
@@ -144,7 +156,7 @@ async def transcribe(audio: bytes, filename: str, language):
         chain.append(("faster-whisper", _local_stt))
     else:
         skipped.append("faster-whisper")
-    tried = []
+    tried, answered = [], False
     for name, fn in chain:
         tried.append(name)
         try:
@@ -152,9 +164,12 @@ async def transcribe(audio: bytes, filename: str, language):
         except Exception as e:  # any failure falls through; log the type only (messages may carry URLs)
             log.warning("stt engine %s failed: %s", name, type(e).__name__)
             continue
-        if has_speech(text):
+        answered = True
+        if has_speech(text) and not is_hallucination(text):
             return {"text": text.strip(), "engine": name}
-        log.warning("stt engine %s returned an empty transcript", name)
+        log.warning("stt engine %s returned no usable speech", name)
+    if answered:
+        raise SttNoSpeech(tried)
     raise SttUnavailable(tried + [f"{n} (not configured)" for n in skipped])
 
 
@@ -199,3 +214,23 @@ async def synthesize(text: str, lang: str):
     if not audio:
         raise TtsUnavailable("empty audio")
     return bytes(audio), mime
+
+
+GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
+CHAT_MODEL_DEFAULT = "openai/gpt-oss-20b"
+
+
+async def chat(messages) -> str:
+    """One short completion on Groq, used only to re-phrase an answer for speech. Raises ChatUnavailable."""
+    if not _key("GROQ_API_KEY"):
+        raise ChatUnavailable("no chat model configured")
+    body = {"model": os.environ.get("VOICE_CHAT_MODEL", CHAT_MODEL_DEFAULT), "messages": messages,
+            "temperature": 0.4, "max_tokens": 700}
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=6.0)) as c:
+            r = await c.post(GROQ_CHAT_URL, headers={"Authorization": "Bearer " + _key("GROQ_API_KEY")}, json=body)
+        r.raise_for_status()
+        return str(r.json()["choices"][0]["message"]["content"] or "")
+    except Exception as e:
+        log.warning("chat failed: %s", type(e).__name__)
+        raise ChatUnavailable("chat failed: " + type(e).__name__) from None

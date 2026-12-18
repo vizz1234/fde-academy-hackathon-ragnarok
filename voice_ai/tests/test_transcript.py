@@ -95,3 +95,44 @@ def test_non_string_is_safe():
 ])
 def test_has_speech(text, expected):
     assert has_speech(text) is expected
+
+
+# ---- hallucinated transcripts: what speech-to-text invents from silence, noise or the assistant's own echo
+from voice_ai.transcript import is_hallucination, is_echo_of  # noqa: E402
+
+
+@pytest.mark.parametrize("text", [
+    "Thank you.", "Thanks for watching!", "thank you for watching", "Thanks for watching, see you next time.",
+    "you", "You.", "Bye.", "Bye bye.", "Subtitles by the Amara.org community", "Please subscribe to my channel",
+    "धन्यवाद।", "...", "Mm.", "Hmm", "Uh", "Okay.", "[Music]", "(silence)", "♪", "Thank you very much.",
+])
+def test_known_hallucinations_are_dropped(text):
+    assert is_hallucination(text) is True
+
+
+@pytest.mark.parametrize("text", [
+    "What is the status of my claim CL-26-0001184?",
+    "Thank you, and what is the deductible?",           # real speech that merely starts politely
+    "How soon must a claim be intimated?",
+    "Mere claim mein tyre pe depreciation kitna katega?",
+    "Yes", "No", "Stop", "Which claim",                  # short but meaningful
+])
+def test_real_questions_are_kept(text):
+    assert is_hallucination(text) is False
+
+
+def test_echo_of_the_assistants_own_voice_is_detected():
+    spoken = "Under the current wording you must report an own damage claim within forty eight hours of the loss."
+    assert is_echo_of("report an own damage claim within forty eight hours", spoken) is True
+    assert is_echo_of("Under the current wording you must report", spoken) is True
+
+
+def test_a_real_interruption_is_not_echo():
+    spoken = "Under the current wording you must report an own damage claim within forty eight hours of the loss."
+    assert is_echo_of("What about tyres?", spoken) is False
+    assert is_echo_of("Wait, which wording version is that?", spoken) is False
+
+
+def test_echo_needs_something_spoken():
+    assert is_echo_of("hello there", "") is False
+    assert is_echo_of("", "some answer") is False

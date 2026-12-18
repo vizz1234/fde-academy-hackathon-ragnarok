@@ -451,9 +451,9 @@ async def test_EC_104_stt_timeouts_bounded(mock, keys, no_local, monkeypatch):
         orig(self, *a, **k)
     monkeypatch.setattr(httpx.AsyncClient, "__init__", spy)
     mock.post(engines.SARVAM_STT_URL).mock(side_effect=httpx.ReadTimeout("slow"))
-    mock.post(engines.GROQ_STT_URL).mock(return_value=httpx.Response(200, json={"text": "ok"}))
+    mock.post(engines.GROQ_STT_URL).mock(return_value=httpx.Response(200, json={"text": "status of my claim"}))
     r = await engines.transcribe(b"abc", "a.webm", "en")
-    assert r["text"] == "ok"
+    assert r["text"] == "status of my claim"
     vals = [max_timeout(t) for t in seen]
     assert vals and all(v is not None and v <= 45 for v in vals)
 

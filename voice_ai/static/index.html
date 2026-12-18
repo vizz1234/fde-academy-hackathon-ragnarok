@@ -33,7 +33,7 @@
 <body>
 <main>
   <h1>LaneSure claims desk · voice</h1>
-  <p class="sub">Press the microphone, ask your question, check the text, then press Ask. Sources stay on screen.</p>
+  <p class="sub">Tap the microphone once and speak. It sends your question when you pause, speaks the answer, then listens again. Tap again to end. Sources stay on screen.</p>
 
   <div class="row">
     <label>Who is asking
@@ -56,13 +56,14 @@
   </div>
 
   <div class="stage">
-    <button id="mic" type="button" aria-pressed="false" aria-label="Record your question. Press again to stop.">🎙</button>
+    <button id="mic" type="button" aria-pressed="false" aria-label="Start or stop the voice conversation">🎙</button>
     <p id="status" role="status" aria-live="polite">Ready.</p>
     <form class="ask" id="typed">
       <input id="q" aria-label="Your question (editable)" placeholder="Speak, or type your question here" autocomplete="off">
       <button type="submit" id="askBtn">Ask</button>
     </form>
-    <label class="auto"><input type="checkbox" id="auto"> Ask automatically after I speak</label>
+    <label class="auto"><input type="checkbox" id="auto" checked> Ask automatically when I stop speaking</label>
+    <label class="auto"><input type="checkbox" id="conv" checked> Keep listening after each answer (hands-free)</label>
   </div>
 
   <section class="answer" id="answer" aria-live="polite" aria-label="Answer">
@@ -88,6 +89,9 @@
   let recorder = null, stream = null, chunks = [], starting = false, stopTimer = null, startedAt = 0;
   let audioEl = null, audioUrl = null, lastAnswer = "", lastRes = null, token = 0;
   const hasSpeech = "speechSynthesis" in window;
+  const VOICE_RMS = 0.02, SILENCE_MS = 1300, NO_SPEECH_MS = 7000;
+  let voiceHeard = null, handsFree = false, barge = null;
+  const BARGE_RMS = 0.05, BARGE_MS = 200, PREROLL_MS = 1200;   // louder than the speaker echo, and held for 0.2 s, so a cough or echo does not cut it off
 
   const setStatus = t => { $("status").textContent = t; };
   const errText = async r => { try { const j = await r.json(); return typeof j.detail === "string" ? j.detail : String(r.status); } catch (_) { return String(r.status); } };
@@ -96,21 +100,106 @@
   const EXT = [["webm", "webm"], ["ogg", "ogg"], ["mp4", "mp4"], ["mpeg", "mp3"], ["wav", "wav"]];
   const extFor = m => { m = (m || "").toLowerCase(); const hit = EXT.find(e => m.includes(e[0])); return hit ? hit[1] : "webm"; };
 
+  // Stops the recording by itself when the person pauses (like ChatGPT or Claude voice mode).
+  function watchSilence(rec, st) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    voiceHeard = null;
+    if (!AC) return;
+    let ctx;
+    try { ctx = new AC(); } catch (_) { return; }
+    voiceHeard = false;
+    const an = ctx.createAnalyser(); an.fftSize = 1024;
+    ctx.createMediaStreamSource(st).connect(an);
+    const buf = new Uint8Array(an.fftSize);
+    const t0 = Date.now(); let lastVoice = t0;
+    const iv = setInterval(() => {
+      if (rec.state !== "recording") { clearInterval(iv); ctx.close().catch(() => {}); return; }
+      an.getByteTimeDomainData(buf);
+      let sum = 0; for (const v of buf) { const d = (v - 128) / 128; sum += d * d; }
+      const now = Date.now();
+      if (Math.sqrt(sum / buf.length) > VOICE_RMS) { voiceHeard = true; lastVoice = now; }
+      if (voiceHeard && now - lastVoice > SILENCE_MS) rec.stop();
+      else if (!voiceHeard && now - t0 > NO_SPEECH_MS) rec.stop();
+    }, 100);
+  }
+  function endHandsFree() { handsFree = false; stopBargeIn(); }
+
+  // Interrupting: while the assistant speaks, watch the microphone. If the person starts talking, stop
+  // speaking at once and listen. The browser's echo cancellation keeps the assistant's own voice out.
+  let adopted = null;   // the barge-in microphone is handed to the next recording, so no words are lost reopening it
+  function startBargeIn() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (barge || !handsFree || !$("conv").checked || !AC || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+    let cancelled = false, cleanup = () => { cancelled = true; };
+    barge = { stop: () => cleanup() };
+    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false } }).then(st => {
+      if (cancelled) { st.getTracks().forEach(t => t.stop()); return; }
+      const ctx = new AC();
+      const an = ctx.createAnalyser(); an.fftSize = 1024;
+      ctx.createMediaStreamSource(st).connect(an);
+      const buf = new Uint8Array(an.fftSize);
+      let since = 0, mr = null, pre = [], roll = null;
+      // Rolling pre-roll: keep the last ~1.2 s so the first words of an interruption are not lost.
+      const startRoll = () => {
+        if (!window.MediaRecorder || cancelled) return;
+        try {
+          pre = []; mr = new MediaRecorder(st);
+          const mine = pre; mr.ondataavailable = e => { if (e.data && e.data.size) mine.push(e.data); };
+          mr.start(100);
+          roll = setTimeout(() => { const old = mr; mr = null; try { old.ondataavailable = null; old.stop(); } catch (e) {} startRoll(); }, PREROLL_MS);
+        } catch (e) { mr = null; }
+      };
+      startRoll();
+      const iv = setInterval(() => {
+        an.getByteTimeDomainData(buf);
+        let sum = 0; for (const v of buf) { const d = (v - 128) / 128; sum += d * d; }
+        const now = Date.now();
+        if (Math.sqrt(sum / buf.length) > BARGE_RMS) { since = since || now; if (now - since >= BARGE_MS) { clearInterval(iv); clearTimeout(roll); ctx.close().catch(() => {}); barge = null; cancelled = true; adopted = { stream: st, recorder: mr, chunks: pre }; interrupt(); } }
+        else since = 0;
+      }, 50);
+      cleanup = () => { cancelled = true; clearInterval(iv); clearTimeout(roll); try { if (mr) { mr.ondataavailable = null; mr.stop(); } } catch (e) {} ctx.close().catch(() => {}); st.getTracks().forEach(t => t.stop()); barge = null; };
+    }).catch(() => { barge = null; });
+  }
+  // The microphone can pick up the assistant's own voice: if nearly every word was in its last answer, it is echo.
+  function looksLikeEcho(text) {
+    const w = t => (t.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
+    const heard = w(text), said = new Set(w(lastAnswer));
+    return heard.length >= 3 && said.size > 0 && heard.filter(x => said.has(x)).length / heard.length >= 0.8;
+  }
+  // Noise, echo or made-up words are not a question: keep listening (twice at most) instead of asking or giving up.
+  let falseTriggers = 0;
+  function resumeAfterFalseTrigger() {
+    if (handsFree && $("conv").checked && falseTriggers < 2) { falseTriggers++; setStatus("Listening…"); setTimeout(() => { if (handsFree) toggleMic(); }, 300); return true; }
+    endHandsFree(); falseTriggers = 0; return false;
+  }
+  function stopBargeIn() { if (barge) barge.stop(); barge = null; }
+  function interrupt() {
+    token++;                          // anything still on its way (an old answer) is dropped
+    stopSpeaking();
+    setStatus("Go ahead, I'm listening.");
+    if (handsFree) toggleMic();
+  }
+  function listenAgain() {
+    if (handsFree && $("conv").checked && !(recorder && recorder.state === "recording")) setTimeout(() => { if (handsFree) toggleMic(); }, 400);
+  }
+
   function releaseStream() { if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; } }
   function setRecording(on) { $("mic").setAttribute("aria-pressed", on ? "true" : "false"); }
 
   async function toggleMic() {
     if (starting) return;                                   // double-click while permission is pending
-    if (recorder && recorder.state === "recording") { recorder.stop(); return; }
+    if (recorder && recorder.state === "recording") { endHandsFree(); recorder.stop(); return; }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
       setStatus("This browser cannot record audio. Type your question instead."); $("q").focus(); return;
     }
     starting = true;
+    handsFree = true;
     stopSpeaking();
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const rec = new MediaRecorder(stream);
-      recorder = rec; chunks = [];
+      const ad = adopted; adopted = null;
+      stream = ad ? ad.stream : await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      const rec = ad && ad.recorder && ad.recorder.state === "recording" ? ad.recorder : new MediaRecorder(stream);
+      recorder = rec; chunks = rec === (ad && ad.recorder) ? ad.chunks : [];
       rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
       rec.onstop = async () => {
         clearTimeout(stopTimer);
@@ -118,13 +207,14 @@
         const dur = Date.now() - startedAt;
         const blob = new Blob(chunks, { type: rec.mimeType || "audio/webm" });
         recorder = null;
-        if (dur < MIN_RECORD_MS || !blob.size) { setStatus("I heard nothing. Try again or type your question."); return; }
+        if (dur < MIN_RECORD_MS || !blob.size || voiceHeard === false) { if (!resumeAfterFalseTrigger()) setStatus("I heard nothing. Tap the microphone to try again, or type your question."); return; }
         await transcribe(blob, extFor(rec.mimeType));
       };
       startedAt = Date.now();
-      rec.start();
+      if (rec.state !== "recording") rec.start();
+      watchSilence(rec, stream);
       setRecording(true);
-      setStatus("Listening… press again when you finish (it stops by itself at 28 seconds).");
+      setStatus("Listening… just speak. I will send it when you pause. Tap to end.");
       stopTimer = setTimeout(() => { if (rec.state === "recording") rec.stop(); }, MAX_RECORD_MS);
     } catch (e) {
       releaseStream(); setRecording(false); recorder = null;
@@ -147,21 +237,52 @@
       if (!r.ok) throw new Error(await errText(r));
       const { text } = await r.json();
       if (my !== token) return;
-      if (!text) { setStatus("I heard nothing. Try again or type your question."); return; }
+      if (!text || looksLikeEcho(text)) { if (!resumeAfterFalseTrigger()) setStatus("I heard nothing. Tap the microphone to try again, or type your question."); return; }
+      falseTriggers = 0;
       $("q").value = text;
-      if ($("auto").checked) { await ask(text); }
+      if ($("auto").checked) { await ask(text, true); }
       else { setStatus("Check the text above (fix any wrong ID), then press Ask."); $("q").focus(); }
     } catch (e) {
-      if (my === token) setStatus("Speech recognition failed (" + e.message + "). You can type instead.");
+      if (my === token) { endHandsFree(); setStatus("Speech recognition failed (" + e.message + "). You can type instead."); }
     }
   }
 
   // ---- the single /ask endpoint (through the voice proxy) -------------------
-  async function ask(question) {
+  let lastSpeech = "";
+  // The voice agent sits on top of /ask: the same answer, said the way a person would say it. The screen keeps the
+  // original wording; if the rewrite is unavailable or changes any number, the original wording is spoken.
+  async function spokenFor(question, res) {
+    const answer = res.answer || "";
+    if (!answer.trim()) return answer;
+    try {
+      const r = await fetch(BASE + "/speech", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question, answer, lang: langFor(answer) }) });
+      if (!r.ok) return answer;
+      const j = await r.json();
+      return j.speech || answer;
+    } catch (_) { return answer; }
+  }
+
+  let ackN = 0;
+  // A short "sure, let me check" while the answer is being worked out, so the conversation feels natural.
+  async function playAck(text) {
+    try {
+      const lang = /[\u0900-\u097F]/.test(text) ? "hi-IN" : "en-IN";
+      const r = await fetch(BASE + "/ack?lang=" + lang + "&n=" + (ackN++), {});
+      if (r.status !== 200) return;
+      const url = URL.createObjectURL(await r.blob());
+      const a = new Audio(url);
+      await new Promise(res => { a.addEventListener("ended", res); a.addEventListener("error", res); a.play().catch(res); });
+      URL.revokeObjectURL(url);
+    } catch (_) { /* silent: the answer still comes */ }
+  }
+
+  async function ask(question, viaVoice) {
     const [id, role] = $("who").value.split("|");
     const my = ++token;
     stopSpeaking();
     setStatus("Asking the assistant…");
+    const ackDone = viaVoice && $("speak").value === "on" ? playAck(question) : Promise.resolve();
     $("askBtn").disabled = true;
     try {
       const r = await fetch(BASE + "/ask", {
@@ -172,10 +293,12 @@
       const res = await r.json();
       if (my !== token) return;                              // identity changed or a newer request started
       show(question, res);
+      await ackDone;
+      if (my !== token) return;
       setStatus("Done.");
-      if ($("speak").value === "on") await speak(lastAnswer, res, my);
+      if ($("speak").value === "on") { lastSpeech = await spokenFor(question, res); if (my !== token) return; await speak(lastSpeech, res, my); } else listenAgain();
     } catch (e) {
-      if (my === token) setStatus("The assistant did not answer: " + e.message);
+      if (my === token) { endHandsFree(); setStatus("The assistant did not answer: " + e.message); }
     } finally { $("askBtn").disabled = false; }
   }
 
@@ -203,6 +326,7 @@
   }
 
   function stopSpeaking() {
+    stopBargeIn();
     if (audioEl) { audioEl.pause(); audioEl = null; }
     if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; }
     if (hasSpeech) speechSynthesis.cancel();
@@ -223,9 +347,10 @@
       if (my !== token) return;
       audioUrl = URL.createObjectURL(blob);
       audioEl = new Audio(audioUrl);
-      audioEl.onended = () => setStatus("Done.");
+      audioEl.onended = () => { stopBargeIn(); setStatus("Done."); listenAgain(); };
       setStatus("Speaking…");
       await audioEl.play();
+      startBargeIn();
     } catch (e) {
       if (my === token) await browserSpeak(text, lang, my);
     }
@@ -244,8 +369,8 @@
     const voices = speechSynthesis.getVoices();
     const v = voices.find(x => x.lang === lang) || voices.find(x => x.lang.startsWith(lang.slice(0, 2)));
     if (v) u.voice = v;
-    u.onstart = () => setStatus("Speaking…");
-    u.onend = () => setStatus("Done.");
+    u.onstart = () => { setStatus("Speaking…"); startBargeIn(); };
+    u.onend = () => { stopBargeIn(); setStatus("Done."); listenAgain(); };
     speechSynthesis.speak(u);
   }
 
@@ -265,9 +390,9 @@
 
   $("mic").addEventListener("click", toggleMic);
   $("who").addEventListener("change", resetConversation);
-  $("typed").addEventListener("submit", e => { e.preventDefault(); const q = $("q").value.trim(); if (q) ask(q); });
-  $("replay").addEventListener("click", () => { const my = ++token; speak(lastAnswer, lastRes, my); });
-  $("stop").addEventListener("click", stopSpeaking);
+  $("typed").addEventListener("submit", e => { e.preventDefault(); const q = $("q").value.trim(); if (q) { endHandsFree(); ask(q); } });
+  $("replay").addEventListener("click", () => { const my = ++token; speak(lastSpeech || lastAnswer, lastRes, my); });
+  $("stop").addEventListener("click", () => { endHandsFree(); stopSpeaking(); setStatus("Stopped."); });
 })();
 </script>
 </body>
