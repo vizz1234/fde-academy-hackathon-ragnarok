@@ -2,6 +2,7 @@
 
 import csv
 import io
+import re
 import wave
 import zipfile
 from pathlib import Path
@@ -14,6 +15,7 @@ def extract(
     allow_tracked_changes: bool = False,
     allow_formulas: bool = False,
     pdf_password: str | None = None,
+    transcribe_audio: bool = True,
 ):
     ext = path.suffix.lower()
     blocks = []
@@ -65,10 +67,8 @@ def extract(
                     if len(pdf) > 30:
                         raise ValueError("Upload at most 30 PDF pages at a time.")
                     for n in range(len(pdf)):
-                        text = pdf[n].get_textpage().get_text_range() or ""
-                        if len(text.strip()) < 30:
-                            text = ocr(pdf[n].render(scale=1.5).to_pil())
-                        add(text, f"page {n + 1}")
+                        layer = pdf[n].get_textpage().get_text_range() or ""
+                        _read_pdf_page(pdf[n], layer, n + 1, add)
             except pypdfium2.PdfiumError as exc:
                 raise ValueError(
                     "Password-protected PDF. Upload an authorized unlocked copy."
@@ -76,14 +76,11 @@ def extract(
         else:
             if len(reader.pages) > 30:
                 raise ValueError("Upload at most 30 PDF pages at a time.")
-            for n, page in enumerate(reader.pages):
-                text = page.extract_text() or ""
-                if len(text.strip()) < 30:
-                    import pypdfium2
+            import pypdfium2
 
-                    with pypdfium2.PdfDocument(str(path)) as pdf:
-                        text = ocr(pdf[n].render(scale=1.5).to_pil())
-                add(text, f"page {n + 1}")
+            with pypdfium2.PdfDocument(str(path)) as pdf:
+                for n, page in enumerate(reader.pages):
+                    _read_pdf_page(pdf[n], page.extract_text() or "", n + 1, add)
 
     elif ext in {".png", ".jpg", ".jpeg", ".webp"}:
         from PIL import Image
@@ -176,9 +173,17 @@ def extract(
                 duration = round(frames / rate, 2) if rate else 0.0
         except (wave.Error, EOFError, OSError) as exc:
             raise ValueError("Unreadable or invalid WAV audio file.") from exc
-        transcript = _transcribe_wav(path)
+        if duration > MAX_AUDIO_SECONDS:
+            raise ValueError(
+                f"Upload at most {MAX_AUDIO_SECONDS // 60} minutes of audio at a time."
+            )
         meta = f"WAV audio ({duration}s, {rate} Hz, {channels} ch)"
-        add(f"{meta}\n{transcript}" if transcript else meta, "audio 1")
+        if transcribe_audio:
+            transcript = _transcribe_wav(path)  # raises ValueError when there is no usable transcript
+            add(f"{meta}\n{transcript}", "audio 1 (transcript; verify against the recording)")
+        else:
+            # built-in corpus: no paid speech calls unless CORPUS_TRANSCRIBE_AUDIO=1
+            add(meta, "audio 1")
 
     if not blocks:
         raise ValueError(
@@ -204,16 +209,118 @@ def _extract_docx_tracked(doc) -> list[str]:
     return paragraphs
 
 
-def _transcribe_wav(path: Path) -> str:
-    try:
-        import speech_recognition as sr  # type: ignore[import-not-found]
+MAX_AUDIO_SECONDS = 120  # four to five speech-to-text requests at most per upload
 
-        rec = sr.Recognizer()
-        with sr.AudioFile(str(path)) as source:
-            audio = rec.record(source)
-        return rec.recognize_sphinx(audio)
+
+def _transcribe_wav(path: Path) -> str:
+    """Transcript through the voice layer (Sarvam, then Groq), in chunks of at most 28 s.
+
+    A recording that cannot be transcribed is refused with a reason: a 'ready' document that holds only a
+    placeholder looks usable and answers nothing."""
+    import asyncio
+    import sys
+    from concurrent.futures import ThreadPoolExecutor
+
+    root = str(Path(__file__).resolve().parents[2])
+    if root not in sys.path:
+        sys.path.append(root)
+    try:
+        from voice_ai import engines
+        from voice_ai.transcribe_file import transcribe_file
+    except ImportError as exc:
+        raise ValueError(
+            "Audio transcription is not available on this server. Upload a text copy."
+        ) from exc
+    try:
+        # a fresh thread, so this also works when the caller already runs an event loop
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            text = pool.submit(lambda: asyncio.run(transcribe_file(path))).result()
+    except engines.SttUnavailable as exc:
+        raise ValueError(
+            "The speech service is unavailable right now. Try again later or upload a text copy."
+        ) from exc
+    except Exception as exc:
+        raise ValueError("The audio could not be transcribed. Upload a text copy.") from exc
+    text = (text or "").strip()
+    if not text:
+        raise ValueError("No speech was found in this audio.")
+    return text
+
+
+MAX_RENDER_PIXELS = 25_000_000
+_AMOUNT = re.compile(r"\d[\d,]*\d")
+
+
+def render_scale(width: float, height: float, base: float = 2.5) -> float:
+    """Render scale for OCR, lowered for very large pages so one page never needs more than the pixel cap."""
+    if width * height * base * base <= MAX_RENDER_PIXELS:
+        return base
+    return max(0.1, (MAX_RENDER_PIXELS / (width * height)) ** 0.5)
+
+
+def _amounts(text: str) -> set[str]:
+    """Rupee-sized numbers (with a comma and 4+ digits, or 5+ digits), commas removed."""
+    found = set()
+    for token in _AMOUNT.findall(text or ""):
+        digits = token.replace(",", "")
+        if digits.isdigit() and (len(digits) >= 5 or ("," in token and len(digits) >= 4)):
+            found.add(digits)
+    return found
+
+
+def _indian(digits: str) -> str:
+    """12345678 -> 1,23,45,678 (the grouping the circulars use)."""
+    head, tail = digits[:-3], digits[-3:]
+    groups = []
+    while len(head) > 2:
+        groups.insert(0, head[-2:])
+        head = head[:-2]
+    if head:
+        groups.insert(0, head)
+    return ",".join(groups + [tail]) if groups else tail
+
+
+def _page_has_image(page) -> bool:
+    try:
+        import pypdfium2
+
+        return any(True for _ in page.get_objects(filter=[pypdfium2.raw.FPDF_PAGEOBJ_IMAGE]))
     except Exception:  # noqa: BLE001
-        return "Audio uploaded; offline speech-to-text model is not installed."
+        return False
+
+
+def _read_pdf_page(page, layer: str, number: int, add) -> None:
+    """Text layer first. Read the image as well when the page has no real text or carries a picture, and
+    warn when the two disagree on amounts (a scanned circular can hide a different text layer)."""
+    layer = (layer or "").strip()
+    locator = f"page {number}"
+    has_layer = len(layer) >= 30
+    if has_layer and not _page_has_image(page):
+        add(layer, locator)
+        return
+    width, height = page.get_size()
+    try:
+        scanned = ocr(page.render(scale=render_scale(width, height)).to_pil())
+    except ValueError:
+        if not has_layer:
+            raise
+        add(layer, locator)  # the text is still usable when the image could not be read
+        return
+    if not has_layer:
+        add(scanned, locator)
+        return
+    add(layer, locator)
+    from_image, from_layer = _amounts(scanned), _amounts(layer)
+    if from_image != from_layer:
+        def show(values):
+            return ", ".join(_indian(v) for v in sorted(values, key=int)) or "none"
+
+        add(
+            "The text layer and the page image differ on amounts. "
+            f"Only in the image: {show(from_image - from_layer)}. Only in the text layer: {show(from_layer - from_image)}. "
+            "Verify against the original document before relying on either.",
+            f"{locator} (text layer differs from image)",
+        )
 
 
 def ocr(picture):
@@ -227,4 +334,9 @@ def ocr(picture):
             "OCR requires Tesseract. It is included in Docker; install it locally to enable image extraction."
         )
     pytesseract.pytesseract.tesseract_cmd = executable
-    return pytesseract.image_to_string(picture.convert("RGB"), timeout=15)
+    try:
+        return pytesseract.image_to_string(picture.convert("RGB"), timeout=15)
+    except RuntimeError as exc:  # pytesseract raises RuntimeError on timeout
+        raise ValueError(
+            "Reading the image took too long. Upload a smaller or clearer copy."
+        ) from exc
