@@ -1,5 +1,4 @@
 import logging
-import os
 import re
 import sqlite3
 import uuid
@@ -604,9 +603,10 @@ if _REPO_ROOT not in __import__("sys").path:
     __import__("sys").path.insert(0, _REPO_ROOT)
 try:
     from voice_ai.router import router as _voice_router
+
     app.include_router(_voice_router)
-except Exception:
-    pass
+except ImportError:
+    log.debug("Optional voice_ai router not mounted.")
 
 
 DIST = APP_DIR / "frontend" / "dist"
