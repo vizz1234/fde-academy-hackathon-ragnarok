@@ -27,7 +27,9 @@ def _citation_allowed(source: str, exact_allowed: set[str], source_names: set[st
     )
 
 
-def _call_inprocess_rag(req_dict: dict, evidence: list[dict]) -> dict:
+def _call_inprocess_rag(
+    req_dict: dict, evidence: list[dict], retrieval_mode: str | None = None
+) -> dict:
     app_dir_str = str(APP_DIR)
     if app_dir_str not in sys.path:
         sys.path.insert(0, app_dir_str)
@@ -39,17 +41,26 @@ def _call_inprocess_rag(req_dict: dict, evidence: list[dict]) -> dict:
         conversation_id=req_dict.get("conversation_id"),
         evidence=evidence,
     )
-    return rag_engine.ask(ask_obj)
+    return rag_engine.ask(ask_obj, retrieval_mode)
 
 
-async def answer(req, evidence, target_url: str | None = None):
+async def answer(
+    req,
+    evidence,
+    target_url: str | None = None,
+    retrieval_mode: str | None = None,
+):
     effective_url = (target_url if target_url is not None else RAG_URL).strip()
     is_local = effective_url.lower() in ("local", "inprocess", "internal")
 
     if is_local:
-        data = await run_in_threadpool(_call_inprocess_rag, req.model_dump(), evidence)
+        data = await run_in_threadpool(
+            _call_inprocess_rag, req.model_dump(), evidence, retrieval_mode
+        )
     else:
         headers = {"Authorization": f"Bearer {RAG_KEY}"} if RAG_KEY else {}
+        if retrieval_mode:
+            headers["X-Retrieval-Mode"] = retrieval_mode
         payload = {
             **req.model_dump(),
             "evidence": evidence,

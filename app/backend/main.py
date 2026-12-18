@@ -11,10 +11,21 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from . import blob_store, calculator, claims, corpus, data, db, memory, rag, store
+from . import (
+    blob_store,
+    calculator,
+    claims,
+    corpus,
+    dashboard,
+    data,
+    db,
+    memory,
+    rag,
+    store,
+)
 from .config import APP_DIR, MAX_BYTES, RAG_URL, TYPES, tesseract_path
 from .extraction import extract
-from .schemas import Ask, Reply
+from .schemas import Ask, Reply, RetrievalModeUpdate
 
 app = FastAPI(title="LaneSure Workspace", version="1.0.0")
 log = logging.getLogger(__name__)
@@ -83,6 +94,35 @@ def list_corpus(
 @app.get("/api/documents")
 def list_documents(owner: Annotated[str, Depends(identity)]):
     return store.documents(owner)
+
+
+@app.get("/api/dashboard")
+def get_dashboard(
+    owner: Annotated[str, Depends(identity)],
+    x_user_role: str | None = Header(default=None),
+):
+    try:
+        return dashboard.summary(owner, x_user_role)
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@app.post("/api/dashboard/mode")
+def update_dashboard_mode(
+    body: RetrievalModeUpdate,
+    owner: Annotated[str, Depends(identity)],
+    x_user_role: str | None = Header(default=None),
+):
+    try:
+        dashboard.require_manager(owner, x_user_role)
+        mode = dashboard.set_active_mode(body.mode)
+        return {"mode": mode}
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @app.get("/api/data/tables")
@@ -504,12 +544,16 @@ def _try_database_answer(
 
 
 @app.post("/ask", response_model=Reply)
-async def ask(req: Ask):
+async def ask(
+    req: Ask,
+    x_retrieval_mode: str | None = Header(default=None),
+):
     question = req.question.strip()
     if not question:
         raise HTTPException(422, "Enter a question.")
     if (req.user.role == "customer") != req.user.id.startswith("CU-"):
         raise HTTPException(400, "The demo user ID and role do not match.")
+    active_mode = (x_retrieval_mode or dashboard.get_active_mode()).strip().lower()
     # Delegate to our full Dual-Architecture RAG engine ONLY when `RAG_API_URL` is explicitly configured
     # (e.g. `RAG_API_URL=local` or `RAG_API_URL=http://127.0.0.1:8000/api/rag/ask` in Cloud Run / .env),
     # keeping offline excerpt unit tests (`RAG_URL == ""`) 100% deterministic!
@@ -517,7 +561,9 @@ async def ask(req: Ask):
         target = RAG_URL.strip()
         if target.lower() in ("local", "inprocess", "internal") or "/api/rag/ask" in target:
             try:
-                rag_reply = await rag.answer(req, [], target_url="local")
+                rag_reply = await rag.answer(
+                    req, [], target_url="local", retrieval_mode=active_mode
+                )
                 if not rag_reply.refused:
                     await run_in_threadpool(
                         memory.record_turn,
@@ -597,7 +643,7 @@ async def ask(req: Ask):
         )
     if RAG_URL:
         try:
-            return await rag.answer(req, evidence)
+            return await rag.answer(req, evidence, retrieval_mode=active_mode)
         except Exception:
             log.exception("RAG service failed; returning available evidence.")
             message = "The AI service is unavailable or returned an invalid answer. These matching excerpts are still available."
@@ -628,7 +674,9 @@ async def internal_rag_endpoint(payload: dict, x_retrieval_mode: str | None = He
         scope=payload.get("scope"),
         instructions=payload.get("instructions"),
     )
-    return await run_in_threadpool(rag_engine.ask, ask_obj, x_retrieval_mode)
+    return await run_in_threadpool(
+        rag_engine.ask, ask_obj, x_retrieval_mode or dashboard.get_active_mode()
+    )
 
 
 DIST = APP_DIR / "frontend" / "dist"
@@ -649,6 +697,11 @@ def documents_page():
 @app.get("/data", include_in_schema=False)
 def data_explorer_page():
     return page("data.html")
+
+
+@app.get("/dashboard", include_in_schema=False)
+def dashboard_page():
+    return page("dashboard.html")
 
 
 def page(name):

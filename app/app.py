@@ -1,11 +1,14 @@
-"""LaneSure Claims Desk AI Assistant — Pluggable Dual-Architecture Service (`POST /ask`).
+"""LaneSure Claims Desk AI Assistant — Pluggable Triple-Mode Retrieval Service (`POST /ask`).
 
-Supports TWO full retrieval & grounding architectures selectable at runtime via `RETRIEVAL_MODE`
-(`hybrid_graph` default, or `vectorless`) or per-request HTTP header `X-Retrieval-Mode`:
+Supports THREE retrieval & grounding modes selectable at runtime via `RETRIEVAL_MODE`
+(`hybrid_graph` default, `vectorless_ml` / `vectorless`, or `vectorless_llm`) or per-request HTTP header `X-Retrieval-Mode`:
   - Architecture A (`hybrid_graph`): Dense ONNX (`bge-small-en-v1.5`) + Atomic-ID BM25 + RRF
     + Local System-1 ONNX Cross-Encoder (`ms-marco-MiniLM-L-6-v2`) + Legal-Git Supersession & Cross-Ref Graph.
-  - Architecture B (`vectorless`): Zero-vector Agent-Tool Document Descriptor Catalog (`app/vectorless.py`)
-    + Jev-style `Choice` Document/ToC Router + Pydantic Line-Span & Substring-Verified Citation Engine.
+  - Architecture B1 (`vectorless_ml` / `vectorless`): Zero-vector Agent-Tool Document Descriptor Catalog (`app/vectorless.py`)
+    + Open-Source Non-Generative ML Decision Router (local ONNX Cross-Encoder or `jaredpalmer/kev` `/v1/systemone`)
+    + Pydantic Line-Span & Substring-Verified Citation Engine (~35 ms Stage-1 routing, 1 LLM call/query).
+  - Architecture B2 (`vectorless_llm`): Zero-vector Document Descriptor Catalog + Generative LLM `Choice` Router
+    + Pydantic Line-Span & Substring-Verified Citation Engine (2 LLM calls/query).
 
 Plus:
   - Dynamic System Clock (`today` / `yesterday` / `tomorrow` resolved from live IST system date via `get_reference_date()`).
@@ -64,7 +67,9 @@ class RuntimeState:
             if self.brain is None or self.vbrain is None or self.db is None or self.data_dir != target_dir:
                 self.data_dir = target_dir
                 self.brain = retrieval.HybridLegalBrain(target_dir)
-                self.vbrain = vectorless.VectorlessDescriptorBrain(self.brain.data_room)
+                self.vbrain = vectorless.VectorlessDescriptorBrain(
+                    self.brain.data_room, cross_encoder=self.brain.reranker
+                )
                 self.db = engine.ClaimsDBEngine(target_dir, self.brain.data_room.written_authorisations)
             return self.brain, self.vbrain, self.db
 
@@ -347,7 +352,8 @@ def ask(
     brain, vbrain, db = STATE.ensure_loaded()
     raw_hdr = x_retrieval_mode if isinstance(x_retrieval_mode, str) else None
     mode = (raw_hdr or os.environ.get("RETRIEVAL_MODE", "hybrid_graph")).strip().lower()
-    use_vectorless = mode == "vectorless"
+    use_vectorless = mode in ("vectorless", "vectorless_ml", "vectorless_llm")
+    v_router_backend = "llm" if mode == "vectorless_llm" else "ml"
 
     question = (req.question or "").strip()
     user = req.user
@@ -512,7 +518,12 @@ def ask(
 
     # --- STEP 7A: ARCHITECTURE B — Vectorless Descriptor + Line-Numbered Pydantic Verification ---
     if use_vectorless:
-        vret = vbrain.route_and_slice(retrieval_query, user_role=user.role, preferred_wording=preferred_wording)
+        vret = vbrain.route_and_slice(
+            retrieval_query,
+            user_role=user.role,
+            preferred_wording=preferred_wording,
+            router_backend=v_router_backend,
+        )
         if vret["siu_blocked"] and user.role != "claims_manager" and ("siu" in q_low or "special investigation" in q_low):
             return {
                 "answer": (

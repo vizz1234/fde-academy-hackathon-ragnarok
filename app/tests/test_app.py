@@ -549,6 +549,59 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(fallback_res.status_code, 200)
             self.assertEqual(fallback_res.json()["source"], "sqlite")
 
+    def test_manager_dashboard_rbac_and_economics(self):
+        self.assertIn('data-page="dashboard"', self.client.get("/dashboard").text)
+        self.assertEqual(
+            self.client.get("/api/dashboard", headers={"X-User-ID": "CU-11738"}).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.get("/api/dashboard", headers={"X-User-ID": "ST-003"}).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/dashboard/mode",
+                headers={"X-User-ID": "ST-003"},
+                json={"mode": "vectorless_ml"},
+            ).status_code,
+            403,
+        )
+
+        res = self.client.get(
+            "/api/dashboard",
+            headers={"X-User-ID": "ST-031", "X-User-Role": "claims_manager"},
+        )
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["portfolio"]["policies_count"], 3000)
+        self.assertEqual(body["claims"]["total"], 1150)
+        self.assertEqual(body["claims"]["referred_count"], 70)
+        self.assertEqual(body["claims"]["fraud_count"], 41)
+        self.assertEqual(
+            [a["id"] for a in body["architectures"]],
+            ["hybrid_graph", "vectorless_ml", "vectorless_llm"],
+        )
+
+        switched = self.client.post(
+            "/api/dashboard/mode",
+            headers={"X-User-ID": "ST-031"},
+            json={"mode": "vectorless_ml"},
+        )
+        self.assertEqual(switched.status_code, 200)
+        self.assertEqual(switched.json()["mode"], "vectorless_ml")
+        self.assertEqual(
+            self.client.get("/api/dashboard", headers={"X-User-ID": "ST-031"}).json()[
+                "active_retrieval_mode"
+            ],
+            "vectorless_ml",
+        )
+        self.client.post(
+            "/api/dashboard/mode",
+            headers={"X-User-ID": "ST-031"},
+            json={"mode": "hybrid_graph"},
+        )
+
 
 if __name__ == "__main__":
     try:

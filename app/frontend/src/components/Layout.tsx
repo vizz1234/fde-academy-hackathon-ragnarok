@@ -4,6 +4,7 @@ import {
   MessageSquare,
   Files,
   Database,
+  BarChart3,
   ArrowUpRight,
   CircleHelp,
   ChevronDown,
@@ -40,12 +41,15 @@ export function Layout({
 
   const documentsUrl = import.meta.env.DEV ? "/documents.html" : "/documents";
   const dataUrl = import.meta.env.DEV ? "/data.html" : "/data";
+  const dashboardUrl = import.meta.env.DEV ? "/dashboard.html" : "/dashboard";
   const pageTitle =
     page === "chat"
       ? "Assistant"
       : page === "documents"
         ? "My uploads"
-        : "Data explorer";
+        : page === "dashboard"
+          ? "Manager dashboard"
+          : "Data explorer";
 
   const avatarCode =
     user.role === "customer"
@@ -99,6 +103,16 @@ export function Layout({
             <Database size={18} />
             Data explorer
           </a>
+          {user.role === "claims_manager" && (
+            <a
+              className={page === "dashboard" ? "active" : ""}
+              href={dashboardUrl}
+              aria-current={page === "dashboard" ? "page" : undefined}
+            >
+              <BarChart3 size={18} />
+              Dashboard
+            </a>
+          )}
         </nav>
         <div className="sidebar-note">
           <strong>Evidence-backed desk</strong>

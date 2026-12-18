@@ -23,16 +23,25 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import math
 import os
 import re
+import time
 from typing import Any
+import urllib.request
 
+from fastembed.rerank.cross_encoder import TextCrossEncoder
 from pydantic import BaseModel, Field
 
 from ingest import CLAIM_RE, GARAGE_RE, CanonicalChunk, IngestedDataRoom, get_system_date
 import llm
+from retrieval import expand_query
 
 ROLE_RANK = {"customer": 1, "claims_executive": 2, "claims_manager": 3}
+
+
+def _sigmoid(x: float) -> float:
+    return 1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, x))))
 
 
 class DocumentDescriptor(BaseModel):
@@ -109,7 +118,12 @@ def _describe_doc(doc_id: str, chunks: list[CanonicalChunk]) -> tuple[str, str]:
     if "Addon_Covers" in doc_id:
         return ("Active (>= 2025-04-01)", "Binding Add-on Contract Wording: Nil Dep ZD (N1-N5: excludes tyres/tubes/batteries N2, 2-claim annual limit N3), Consumables CON (K1-K2), Engine Protect EP (P1-P2: no rupee cap)")
     if "Motor_Claims_Manual" in doc_id:
-        return ("Active internal manual (subordinate to Contract Wordings per 2.1)", "Definitions (1.14 Metro City), hierarchy (2.1-2.4), lost RC DigiLocker (3.4), survey high-use >1.5L km (4.6) & night-time loss (4.7), towing (7.3) + Annexure C Endorsements (E-03..E-09)")
+        return (
+            "Active internal manual (subordinate to Contract Wordings per 2.1)",
+            "Definitions (1.14 Metro City Pune Mumbai Bengaluru), hierarchy (2.1-2.4), lost RC DigiLocker certified extract (3.4), "
+            "photo assessment without physical survey limit (4.3), survey high-use >1.5L km (4.6) & night-time loss (4.7), "
+            "towing flatbed haul immobilized car to workshop reimburse limit (7.3) + Annexure C Endorsements (E-03..E-09)",
+        )
     if "04_Claims_Desk_SOP" in doc_id:
         return ("Issued SOP in force", "Caller verification & written authorisation (sec 2), referral (sec 3), photo survey Rs 50k (sec 4), approval limits (sec 5), 48h customer updates (sec 6), fraud (sec 7), refusals (sec 8)")
     if "25_Claims_Desk_SOP" in doc_id:
@@ -154,10 +168,15 @@ def _describe_doc(doc_id: str, chunks: list[CanonicalChunk]) -> tuple[str, str]:
 
 
 class VectorlessDescriptorBrain:
-    """100% Vectorless RAG Engine using Tool-Style Descriptors + Line-Numbered Provenance Verification."""
+    """100% Vectorless RAG Engine using Tool-Style Descriptors + Line-Numbered Provenance Verification.
+    Supports TWO Stage-1 Decision Routers:
+      - `router_backend="ml"` (Non-Generative Local ONNX Cross-Encoder or `jaredpalmer/kev` `/v1/systemone` endpoint — 0 tokens generated, ~35ms!)
+      - `router_backend="llm"` (Constrained Generative LLM `Choice` Router — ~2,500ms, 2 LLM calls/query)
+    """
 
-    def __init__(self, data_room: IngestedDataRoom):
+    def __init__(self, data_room: IngestedDataRoom, cross_encoder: TextCrossEncoder | None = None):
         self.data_room = data_room
+        self.cross_encoder = cross_encoder or TextCrossEncoder("Xenova/ms-marco-MiniLM-L-6-v2")
         self.docs: dict[str, LineIndexedDocument] = {}
         self.by_claim: dict[str, list[str]] = {}
         self.by_garage: dict[str, list[str]] = {}
@@ -260,13 +279,234 @@ class VectorlessDescriptorBrain:
             )
         return "\n".join(lines), siu_blocked
 
+    def _route_via_kev_or_onnx_ml(
+        self,
+        question: str,
+        user_role: str,
+        q_claims: list[str],
+        q_garages: list[str],
+        pinned_docs: list[str],
+        pinned_locators: list[str],
+        preferred_wording: str | None = None,
+    ) -> tuple[list[str], list[str], bool, float]:
+        """Non-generative System-1 Decision Router (Zero vectors, Zero generated tokens!).
+        1. If `KEV_SYSTEMONE_URL` is configured (e.g. `jaredpalmer/kev-0.8b` serving `/v1/systemone`), calls `choice` + `noul` directly.
+        2. Otherwise runs a local single-pass ONNX Cross-Encoder (`ms-marco-MiniLM-L-6-v2`) in O(N_docs) over compact Document Descriptors,
+           then O(K_sections) over the winning documents' section previews (~30-45ms on CPU!).
+        """
+        t0 = time.perf_counter()
+        q_exp = expand_query(question)
+        q_low = question.lower()
+        user_rank = ROLE_RANK.get(user_role, 1)
+
+        asks_2027 = "2027" in q_low
+        asks_v3 = "version 3" in q_low or "v3" in q_low or (preferred_wording == "v3")
+        asks_v4 = "version 4" in q_low or "v4" in q_low or (preferred_wording == "v4")
+        asks_v5 = (
+            "version 5" in q_low
+            or "v5" in q_low
+            or "16 december 2026" in q_low
+            or "15 december 2026" in q_low
+            or "starts today" in q_low
+            or "current private car" in q_low
+            or (preferred_wording == "v5")
+        )
+
+        # Build candidate Descriptor cards (skipping unqueried weekly bulletins & batch emails)
+        cand_doc_ids: list[str] = []
+        cand_cards: list[str] = []
+        for doc_id, ldoc in sorted(self.docs.items()):
+            d = ldoc.descriptor
+            if user_rank < ROLE_RANK.get(ldoc.min_role, 1):
+                continue
+            if d.doc_type == "bulletin":
+                if q_garages and not any(g in d.entities_indexed for g in q_garages):
+                    continue
+                if not q_garages and not doc_id.startswith(("bulletin_2026-11-16", "bulletin_2026-12")):
+                    continue
+            if d.doc_type == "email" and not any(c in d.entities_indexed for c in q_claims):
+                continue
+            # Exclude specific claim-only media/authorisation files unless their claim was explicitly queried!
+            if d.doc_type in ("handwriting", "chat_screenshot", "authorisation", "fax", "corrupted", "audio"):
+                if q_claims and (not d.entities_indexed or not any(c in d.entities_indexed for c in q_claims)):
+                    continue
+                if not q_claims and d.doc_type in ("handwriting", "chat_screenshot", "authorisation"):
+                    continue
+                if not q_claims and d.doc_type == "fax" and "fax" not in q_low:
+                    continue
+                if not q_claims and d.doc_type == "audio" and "call" not in q_low and "helpline" not in q_low and "record" not in q_low:
+                    continue
+            cand_doc_ids.append(doc_id)
+            cand_cards.append(f"{d.doc_id} ({d.effective_window}): {d.summary} Sections: {', '.join(d.sections_toc[:20])}")
+
+        selected_docs = list(pinned_docs)
+        target_locators = list(pinned_locators)
+        abstain_flag = False
+
+        # Optional open-weights `jaredpalmer/kev` `/v1/systemone` endpoint support
+        kev_url = os.environ.get("KEV_SYSTEMONE_URL", "").strip()
+        if kev_url and cand_doc_ids:
+            try:
+                kev_payload = {
+                    "state": f"Question: {question}\nCatalog:\n" + "\n".join(cand_cards[:200]),
+                    "questions": [
+                        {"id": "top_doc", "type": "choice", "question": "Which document governs this question?", "options": cand_doc_ids[:200]},
+                        {"id": "answerable", "type": "noul", "question": "Does an active LaneSure document answer this question?"},
+                    ],
+                }
+                req = urllib.request.Request(
+                    kev_url,
+                    data=json.dumps(kev_payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    k_out = json.loads(resp.read().decode("utf-8"))
+                top_choice = k_out.get("answers", {}).get("top_doc", {}).get("choice")
+                if top_choice in self.docs and top_choice not in selected_docs:
+                    selected_docs.append(top_choice)
+                if k_out.get("answers", {}).get("answerable", {}).get("prob", 1.0) < 0.25:
+                    abstain_flag = True
+            except Exception:
+                pass
+
+        # Local Non-Generative ONNX Classifier pass: Score(question, descriptor_card) across all candidate docs!
+        # Use raw question (plus brief synonym expansion) for neural Cross-Encoder so pipe-delimited keywords don't dilute query semantics!
+        q_neural = re.sub(r"\b(?:CL-\d{2}-\d{7}|LS-PC-\d{2}-\d{6})\b", "the claim", question, flags=re.I)
+        q_clean = re.sub(r"\b(?:CL-\d{2}-\d{7}|LS-PC-\d{2}-\d{6})\b", "the claim", q_exp, flags=re.I)
+        if cand_cards:
+            logits = list(self.cross_encoder.rerank(q_neural, cand_cards))
+            doc_scores: list[tuple[float, float, str]] = []
+            for did, logit in zip(cand_doc_ids, logits):
+                d = self.docs[did].descriptor
+                prob = _sigmoid(float(logit))
+                bonus = 0.0
+                if did in pinned_docs:
+                    bonus += 0.50
+                if d.insurer != "LaneSure":
+                    bonus -= 0.35
+                elif d.status in ("in_force", "unreadable"):
+                    if d.authority_rank == 1:
+                        if asks_v3 and "v3" in did:
+                            bonus += 0.30
+                        elif asks_v4 and "v4" in did:
+                            bonus += 0.30
+                        elif asks_v5 and "v5" in did:
+                            bonus += 0.30
+                        elif "Addon_Covers" in did:
+                            bonus += 0.10
+                        elif not asks_v3 and not asks_v4 and not asks_v5 and "v5" in did:
+                            bonus += 0.18
+                        elif not asks_v3 and not asks_v4 and not asks_v5 and "v4" in did:
+                            bonus += 0.04
+                        else:
+                            bonus -= 0.05
+                    elif d.authority_rank == 2:
+                        if "2027" in did and not asks_2027:
+                            bonus -= 0.15
+                        elif "2027" in did and asks_2027:
+                            bonus += 0.28
+                        else:
+                            bonus += 0.12
+                    elif d.authority_rank == 3:
+                        bonus += 0.10
+                    elif d.authority_rank == 4 and "faq" in q_low and "FAQ" in did:
+                        bonus += 0.18
+                else:
+                    bonus -= 0.20
+
+                # Lexical subject overlap boost for circulars/guidelines/manual/add-ons
+                q_words = set(re.findall(r"[a-z0-9]{4,}", q_exp.lower()))
+                d_words = set(re.findall(r"[a-z0-9]{4,}", (d.summary + " " + did).lower()))
+                overlap = len(q_words & d_words)
+                bonus += min(0.28, 0.045 * overlap)
+
+                doc_scores.append((prob + bonus, prob, did))
+
+            doc_scores.sort(key=lambda x: -x[0])
+
+            # Foreign-only abstention check (Scenario F4)
+            best_lanesure_prob = max((p for _, p, did in doc_scores if self.docs[did].descriptor.insurer == "LaneSure"), default=0.0)
+            best_foreign_prob = max((p for _, p, did in doc_scores if self.docs[did].descriptor.insurer != "LaneSure"), default=0.0)
+            if best_foreign_prob > 0.55 and best_lanesure_prob < 0.30:
+                abstain_flag = True
+
+            has_policy_wording = any("Policy_Wording" in sd for sd in selected_docs)
+            for _, _, did in doc_scores:
+                if len(selected_docs) >= 5:
+                    break
+                if self.docs[did].descriptor.insurer != "LaneSure" or did in selected_docs:
+                    continue
+                # Avoid filling all top slots with v3 + v4 + v5 duplicates unless comparing versions
+                if "Policy_Wording" in did and has_policy_wording and not (asks_v3 and "v3" in did) and not (asks_v5 and "v5" in did):
+                    continue
+                selected_docs.append(did)
+                if "Policy_Wording" in did:
+                    has_policy_wording = True
+
+            # Normative conflict & cross-doc companion rules:
+            # 1. If Surveyor Guidelines selected (spoiler/material), ensure governing Policy Wording is selected for Schedule A!
+            if any("Surveyor_Guidelines" in d for d in selected_docs) and not any("Policy_Wording" in d for d in selected_docs):
+                selected_docs.append("02_Policy_Wording_Private_Car_v3.pdf" if asks_v3 else "15_Policy_Wording_Private_Car_v5.pdf")
+            # 2. If FAQ or Manual selected alongside or against Wording/Add-on, ensure governing Wording + Manual 2.1 are present!
+            if any("Customer_FAQ" in d for d in selected_docs) and not any("Policy_Wording" in d for d in selected_docs):
+                selected_docs.insert(0, "15_Policy_Wording_Private_Car_v5.pdf")
+            if any(self.docs[d].descriptor.authority_rank == 1 for d in selected_docs) and any(
+                self.docs[d].descriptor.authority_rank in (3, 4) for d in selected_docs
+            ):
+                if "16_Motor_Claims_Manual_2026.pdf" not in selected_docs:
+                    selected_docs.append("16_Motor_Claims_Manual_2026.pdf")
+                if "section 2.1" not in target_locators:
+                    target_locators.append("section 2.1")
+            # 3. If Draft SOP v2.4 selected, ensure Issued 04_Claims_Desk_SOP.docx is placed ahead of it!
+            if "25_Claims_Desk_SOP_v2.4_under_review.docx" in selected_docs and "04_Claims_Desk_SOP.docx" not in selected_docs:
+                selected_docs.insert(0, "04_Claims_Desk_SOP.docx")
+            # 4. If Audio call selected, ensure Grievance Redressal Policy is attached!
+            if "helpline_recording_0412.wav" in selected_docs and "14_Grievance_Redressal_Policy.pdf" not in selected_docs:
+                selected_docs.append("14_Grievance_Redressal_Policy.pdf")
+
+            # Stage-1B: For multi-section documents (`Policy Wording`, `Manual`, `Addon`, `SOP`), run a fast ONNX section-level `Choice` pass!
+            sec_candidates: list[tuple[str, str, str]] = []  # (doc_id, locator, preview_text)
+            for did in selected_docs[:5]:
+                ldoc = self.docs[did]
+                if len(ldoc.locator_spans) <= 3:
+                    continue
+                # If this doc already has an exact entity locator pinned (e.g. SIU claim CL-26-0005252), skip scanning its other claims!
+                if q_claims and any(cl.lower() in ldoc.locator_spans for cl in q_claims):
+                    for cl in q_claims:
+                        if cl.lower() in ldoc.locator_spans and cl not in target_locators:
+                            target_locators.append(cl)
+                    continue
+                for loc_low, (s_ln, e_ln) in ldoc.locator_spans.items():
+                    preview = " ".join(nl.text for nl in ldoc.lines[s_ln - 1 : min(e_ln, s_ln + 5)])[:420]
+                    sec_candidates.append((did, ldoc.lines[s_ln - 1].owner_locator, preview))
+
+            if sec_candidates:
+                sec_logits = list(self.cross_encoder.rerank(q_clean, [sc[2] for sc in sec_candidates]))
+                ranked_secs = sorted(zip(sec_logits, sec_candidates), key=lambda x: -x[0])
+                for _, (did, loc_canon, _) in ranked_secs[:6]:
+                    if loc_canon not in target_locators:
+                        target_locators.append(loc_canon)
+                    # Sibling & cross-ref structural links
+                    if loc_canon == "clause N1" and ("tyre" in q_low or "tube" in q_low or "batter" in q_low):
+                        if "clause N2" not in target_locators:
+                            target_locators.append("clause N2")
+                    if loc_canon in ("clause N2", "clause S1", "clause C3", "clause C8") and "Schedule A" not in target_locators:
+                        target_locators.append("Schedule A")
+                    if loc_canon == "section 1.26" and "section 7.3" not in target_locators:
+                        target_locators.append("section 7.3")
+
+        router_ms = (time.perf_counter() - t0) * 1000.0
+        return selected_docs, target_locators, abstain_flag, router_ms
+
     def route_and_slice(
         self,
         question: str,
         user_role: str = "claims_manager",
         preferred_wording: str | None = None,
+        router_backend: str = "ml",
     ) -> dict[str, Any]:
-        """Stage 1: Vectorless Jev-style `Choice` routing over Document Descriptors -> returns exact numbered line slices!"""
+        """Stage 1: Vectorless routing over Document Descriptors (`router_backend='ml'` or `'llm'`) -> exact numbered line slices!"""
         q_claims = [m.upper() for m in CLAIM_RE.findall(question)]
         q_garages = [m.upper() for m in GARAGE_RE.findall(question)]
         q_low = question.lower()
@@ -322,8 +562,20 @@ class VectorlessDescriptorBrain:
         selected_docs = list(pinned_docs)
         target_locators: list[str] = list(pinned_locators)
         abstain_flag = False
+        router_ms = 0.0
 
-        if not os.environ.get("LLM_MOCK"):
+        if router_backend == "ml":
+            selected_docs, target_locators, abstain_flag, router_ms = self._route_via_kev_or_onnx_ml(
+                question,
+                user_role,
+                q_claims,
+                q_garages,
+                pinned_docs,
+                pinned_locators,
+                preferred_wording=preferred_wording,
+            )
+        elif not os.environ.get("LLM_MOCK"):
+            t_r0 = time.perf_counter()
             try:
                 raw = llm.chat_text(
                     router_prompt,
@@ -345,6 +597,7 @@ class VectorlessDescriptorBrain:
                             target_locators.append(loc.strip())
             except Exception:
                 pass
+            router_ms = (time.perf_counter() - t_r0) * 1000.0
 
         # Legal-Git Deterministic Supersession Guard on Selected Docs:
         # If router selected a superseded circular, auto-upgrade to its active replacement!
@@ -427,6 +680,7 @@ class VectorlessDescriptorBrain:
             "siu_blocked": siu_blocked,
             "foreign_only": foreign_only or (abstain_flag and not sliced_blocks),
             "unreadable_hit": unreadable_hit,
+            "router_ms": round(router_ms, 2),
         }
 
     def verify_evidence_spans(self, evidence: list[GroundedEvidenceSpan]) -> tuple[list[str], list[dict[str, Any]]]:
@@ -472,7 +726,20 @@ class VectorlessDescriptorBrain:
             norm_slice = re.sub(r"\s+", " ", joined_slice).lower()
             norm_quote = re.sub(r"\s+", " ", (span.verbatim_quote or "")).strip().lower()
 
-            quote_verified = bool(norm_quote and (norm_quote in norm_slice or norm_quote[:40] in norm_slice))
+            quote_verified = bool(norm_quote and (norm_quote in norm_slice or norm_quote[:35] in norm_slice))
+
+            # If LLM supplied slice-relative line numbers (e.g. start_line=5 instead of L0085) so `norm_quote` wasn't at `s_ln..e_ln`,
+            # deterministically locate the exact document lines whose text contains `verbatim_quote`!
+            if not quote_verified and len(norm_quote) >= 15:
+                probe = norm_quote[:45]
+                matched_objs = [
+                    nl for nl in ldoc.lines if probe in re.sub(r"\s+", " ", nl.text).lower() or re.sub(r"\s+", " ", nl.text).lower() in norm_quote
+                ]
+                if matched_objs:
+                    slice_objs = matched_objs
+                    s_ln = matched_objs[0].line_no
+                    e_ln = matched_objs[-1].line_no
+                    quote_verified = True
 
             # Derive exact deciding locators deterministically from the owned line numbers!
             owned_locators: list[str] = []

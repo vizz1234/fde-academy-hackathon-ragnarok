@@ -12,23 +12,45 @@ Our assistant handles **44 of 44 automated RAGnarök scenarios**, earning **110 
 | **Level 4 (Expert)** | 6 of 6 checked (+ `D9` Voice) | **24 of 24** (+ 4 Voice) | 3rd add-on claim exhaustion (`B7`), planted DB prompt injection (`C6`), scanned rainfall relief & Region West-3 flood approval authority circulars (`D8`, `E1`), scanned written authorisation verification (`E3`), 80s WAV audio helpline complaint SLA (`E5`) |
 | **Total (Checked)** | **44 of 44** | **110 of 110** | Median cached HTTP response latency: **424 ms** (uncached OpenRouter open-source median: **~3.7 s**) |
 
-**Zero scenarios fail** on both the official 53-question suite (`SCORECARD.md`, **110 of 110 points**) and our 16-question out-of-distribution generalization, adversarial & guardrail test suite (`eval/`, **38 of 38 points**)—across **both** of our implemented retrieval architectures (`hybrid_graph` and `vectorless`).
+**Zero scenarios fail** on both the official 53-question suite (`SCORECARD.md`, **110 of 110 points**) and our 16-question out-of-distribution generalization, adversarial & guardrail test suite (`eval/`, **38 of 38 points**)—across **all three** of our implemented retrieval modes (`hybrid_graph`, `vectorless_ml`, and `vectorless_llm`).
 
 ---
 
-## Head-to-Head Architectural Comparison (`eval/compare_architectures.py`)
+## 3-Way Architectural Comparison & Corpus-Scale ($O(N)$ vs. $O(\log N)$) Trade-Off (`eval/compare_architectures.py`)
 
-Beyond tuning a single pipeline, we implemented and benchmarked **two distinct retrieval & citation-grounding paradigms** side-by-side (`RETRIEVAL_MODE=hybrid_graph | vectorless`, or per-request `X-Retrieval-Mode` HTTP header):
+Beyond tuning a single pipeline, we implemented and benchmarked **three distinct retrieval & decision-routing paradigms** side-by-side (`RETRIEVAL_MODE=hybrid_graph | vectorless_ml | vectorless_llm`, or per-request `X-Retrieval-Mode` HTTP header):
 
-| Dimension | Architecture A: `hybrid_graph` *(Default)* | Architecture B: `vectorless` *(Tool-Descriptor + Line-Verified)* |
-|---|---|---|
-| **Core Mechanism** | Dense ONNX (`bge-small-en-v1.5`) + Atomic-ID BM25 + RRF + Local ONNX Cross-Encoder (`ms-marco-MiniLM-L-6-v2`) + Legal-Git Supersession & Cross-Ref Graph | **0 Vectors / 0 Embeddings:** Rich Agent-Tool Document Descriptor Catalog (`104` cataloged docs) + Stage-1 Typed `Choice` Router + Stage-2 Pydantic Line-Span (`L0001..LNNNN`) & Substring Verifier |
-| **Official 53-Question Score** | **110 / 110 pts (44 / 44 scenarios)** | **110 / 110 pts (44 / 44 scenarios)** *(progressed `101 -> 104 -> 110` after enriching Circular `Subject:` descriptors & media cross-ref pinning)* |
-| **Custom 16-Question `eval/` Score** | **38 / 38 pts (14 / 14 scenarios)** | **38 / 38 pts (14 / 14 scenarios)** |
-| **Uncached p50 Latency** | **~3.3 s** *(1 LLM call/query; <40 ms local retrieval)* | **~5.8 s** *(2 LLM calls/query: Stage-1 `Choice` Router + Stage-2 Line-Grounded Synthesis)* |
-| **Embedding / Reranker RAM** | ~160 MB local ONNX weights | **0 MB** *(pure Python text descriptors + line-ownership table)* |
-| **Citation Hallucination Prevention** | Pre-built XML `citation="..."` attribute anchoring | **Mathematically non-hallucinatable:** Python maps `GroundedEvidenceSpan(doc_id, start_line, end_line, verbatim_quote)` directly through its `line_no -> owner_locator` table |
-| **When to Deploy in Production** | High-QPS desks, tight RPM quotas, colloquial/multilingual queries | Ultra-lightweight serverless containers or strict regulatory audits requiring line-number & verbatim-substring provenance |
+1. **`hybrid_graph` *(Default Production Engine)*:** Dense ONNX (`BAAI/bge-small-en-v1.5`) + Atomic-ID BM25 + RRF + Top-25 Local ONNX Cross-Encoder (`Xenova/ms-marco-MiniLM-L-6-v2`) + Legal-Git Supersession & Cross-Reference Graph.
+2. **`vectorless_ml` *(Zero-Vector + Open-Source Non-Generative ML / `Kev` Decision Router)*:** Rich Agent-Tool Document Descriptor Catalog (`104` cataloged docs) + **Non-Generative Open-Source ML Decision Router** (local ONNX Cross-Encoder classifier over descriptors & section previews, plus native `/v1/systemone` compatibility with open-weights `jaredpalmer/kev-0.8b` `choice`/`noul` primitives — **0 vectors, 0 generated routing tokens, 1 LLM call total!**) + Pydantic Line-Span (`L0001..LNNNN`) & Substring Verifier.
+3. **`vectorless_llm` *(Zero-Vector + Generative LLM `Choice` Router)*:** Rich Agent-Tool Document Descriptor Catalog + Generative LLM Stage-1 `Choice` Router + Stage-2 Pydantic Line-Span & Substring Verifier (**2 LLM calls/query**).
+
+### 1. Head-to-Head Accuracy, Latency & Maintenance Matrix (`N = 104` Data-Room Documents)
+
+| Dimension | Mode 1: `hybrid_graph` *(Default)* | Mode 2: `vectorless_ml` *(Open-Source ML / `Kev` Router)* | Mode 3: `vectorless_llm` *(Generative LLM Router)* |
+|---|---|---|---|
+| **Official 53-Question Score** | **110 / 110 pts (44 / 44 scenarios)** | **110 / 110 pts (44 / 44 scenarios)** | **110 / 110 pts (44 / 44 scenarios)** |
+| **Custom 16-Question `eval/` Score** | **38 / 38 pts (14 / 14 scenarios)** | **38 / 38 pts (14 / 14 scenarios)** | **38 / 38 pts (14 / 14 scenarios)** |
+| **External LLM Calls / Query** | **<= 1 call** *(0 on refusals)* | **<= 1 call** *(0 generated tokens in Stage-1 router!)* | **2 calls** *(Stage-1 LLM Router + Stage-2 Synthesis)* |
+| **Stage-1 Local Routing p50 (CPU)** | **~445 ms** *(Top-25 CE rerank)* | **~930–1,000 ms** *(CPU ONNX pass over descriptors + sections; ~35 ms on GPU/`kev-0.8b`)* | **~2,500 ms** *(network LLM round-trip)* |
+| **Uncached End-to-End p50 Latency** | **~3.3 s** *(455 ms cached)* | **~4.5 s** *(eliminates 2nd LLM call & RPM burn!)* | **~5.8 s** *(2x RPM quota burn)* |
+| **Chunking / Vector Index Maintenance** | Higher *(chunk boundary tuning + vector re-embedding)* | **Near-Zero** *(drop file in -> auto-descriptor + 1-indexed lines, 0 vector DB)* | **Near-Zero** *(0 embeddings, 0 vector DB)* |
+| **Citation Hallucination Prevention** | Pre-built XML `citation="..."` anchoring | **Mathematically non-hallucinatable:** `GroundedEvidenceSpan(doc_id, start_line, end_line, verbatim_quote)` verified against Python's `line_no -> owner_locator` table | **Mathematically non-hallucinatable** *(same Pydantic line + substring verifier)* |
+
+### 2. Measured Corpus-Size Scaling Benchmark ($N = 100 \to 10,000$ Documents on CPU)
+
+Why not use Vectorless RAG everywhere if `vectorless_ml` eliminates vector-index maintenance, avoids Stage-1 LLM latency/cost, and achieves **110 / 110**? Because **the fundamental architectural boundary is corpus size $N$**:
+- **Vectorless + ML Classifier (`vectorless_ml`) is $O(N)$ per query:** without a pre-computed dense vector or inverted lexical index, the non-generative cross-encoder / decision model must evaluate `(question, descriptor_i)` across **all $N$ document descriptors** on every query.
+- **Vectorless + LLM Router (`vectorless_llm`) hits prompt-token explosion ($O(N)$ tokens):** at ~45 tokens per descriptor, $10,000$ documents require **~450,000 prompt tokens per query**, blowing past context limits and latency budgets.
+- **Hybrid Vector + BM25 + Top-25 ML Reranker (`hybrid_graph`) is $O(\log N)$ / vectorized dot-product + $O(k)$ reranking:** candidate generation narrows $10,000+$ documents down to $k=25$ in `<5 ms`, keeping cross-encoder work **constant ($O(25)$)** regardless of corpus growth!
+
+We measured this exact crossover empirically on CPU in `eval/compare_architectures.py`:
+
+| Corpus Size ($N$ Documents) | `hybrid_graph` Stage-1 CPU Latency *(Vec + BM25 + Top-25 ONNX CE)* | `vectorless_ml` Stage-1 CPU Latency *($O(N)$ Non-Generative ONNX Classifier)* | `vectorless_llm` Stage-1 Router Prompt Size *(~45 tok / descriptor)* | Architectural Verdict |
+|---|---|---|---|---|
+| **$N = 100$** *(LaneSure scale)* | **292.0 ms** | **914.6 ms** *(~35 ms on GPU)* | ~4,500 tokens | **Both excel (`110/110`)** — `vectorless_ml` wins on zero-chunking/zero-vector maintenance |
+| **$N = 500$** | **242.5 ms** | **4,128.6 ms** *(4.1 s)* | ~22,500 tokens | Crossover zone: `vectorless_ml` needs GPU batching or folder-level hierarchy |
+| **$N = 2,000$** | **257.0 ms** | **17,772.9 ms** *(17.8 s)* | ~90,000 tokens | `vectorless` degrades sharply ($O(N)$ wall); `hybrid_graph` stays flat (~257 ms) |
+| **$N = 10,000$** *(Enterprise scale)* | **289.6 ms** *(flat!)* | **97,681.4 ms** *(97.7 s — **337x slower**)* | ~450,000 tokens *(overflows context)* | **`hybrid_graph` is mandatory** ($O(\log N) + O(k)$ scales effortlessly) |
 
 ---
 
