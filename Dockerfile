@@ -10,6 +10,7 @@ FROM python:3.11-slim
 # System libraries for Tesseract OCR, RapidOCR/OpenCV headless, and PyAV/faster-whisper audio decoding
 RUN apt-get update && apt-get install -y --no-install-recommends \
     tesseract-ocr \
+    libgl1 \
     libglib2.0-0 \
     libgomp1 \
     && rm -rf /var/lib/apt/lists/*

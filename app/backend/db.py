@@ -1,16 +1,21 @@
-"""Dual-mode SQL adapter: Neon PostgreSQL online with automatic local SQLite fallback."""
+"""Dual-mode SQL adapter: pooled Neon PostgreSQL online with automatic SQLite fallback."""
 
+import queue
 import re
 import socket
 import sqlite3
 import subprocess
-from contextlib import contextmanager
+import threading
+from contextlib import contextmanager, suppress
 from urllib.parse import urlparse
 
 from . import config
 
-_INITIALIZED_PG_GROUPS: set[str] = set()
+_INITIALIZED_PG_GROUPS: set[tuple[str, str]] = set()
+_VERIFIED_PG_CLAIMS: set[str] = set()
 _LAST_CLAIMS_SOURCE: str = "sqlite"
+_POOL_LOCK = threading.Lock()
+_POOLS: dict[tuple[str, bool], queue.LifoQueue] = {}
 
 
 def is_postgres() -> bool:
@@ -52,6 +57,53 @@ def _pg_connect(dsn: str, **kwargs):
         return psycopg.connect(dsn, hostaddr=ips[0], **kwargs)
 
 
+def _get_pool(dsn: str, read_only: bool) -> queue.LifoQueue:
+    key = (dsn, read_only)
+    with _POOL_LOCK:
+        pool = _POOLS.get(key)
+        if pool is None:
+            pool = queue.LifoQueue(maxsize=6)
+            _POOLS[key] = pool
+        return pool
+
+
+def _acquire_pg(dsn: str, *, read_only: bool):
+    from psycopg.rows import dict_row
+
+    pool = _get_pool(dsn, read_only)
+    while True:
+        try:
+            conn = pool.get_nowait()
+        except queue.Empty:
+            break
+        if getattr(conn, "closed", True) or getattr(conn, "broken", False):
+            continue
+        return conn
+
+    kwargs = {"row_factory": dict_row}
+    if read_only:
+        kwargs["options"] = "-c default_transaction_read_only=on"
+    return _pg_connect(dsn, **kwargs)
+
+
+def _release_pg(dsn: str, *, read_only: bool, conn, broken: bool = False):
+    if broken or getattr(conn, "closed", True) or getattr(conn, "broken", False):
+        with suppress(Exception):
+            conn.close()
+        return
+    try:
+        conn.rollback() if read_only else conn.commit()
+    except Exception:  # noqa: BLE001
+        with suppress(Exception):
+            conn.close()
+        return
+    pool = _get_pool(dsn, read_only)
+    try:
+        pool.put_nowait(conn)
+    except queue.Full:
+        conn.close()
+
+
 class DualConnection:
     def __init__(self, conn, is_pg: bool, source: str):
         self._conn = conn
@@ -75,26 +127,30 @@ def state_connection(
 ):
     if is_postgres():
         import psycopg
-        from psycopg.rows import dict_row
 
+        dsn = config.DATABASE_URL
         pg_conn = None
         try:
-            pg_conn = _pg_connect(config.DATABASE_URL, row_factory=dict_row)
-            if group_key not in _INITIALIZED_PG_GROUPS:
+            pg_conn = _acquire_pg(dsn, read_only=False)
+            if (dsn, group_key) not in _INITIALIZED_PG_GROUPS:
                 for stmt in pg_ddl:
                     pg_conn.execute(stmt)
                 pg_conn.commit()
-                _INITIALIZED_PG_GROUPS.add(group_key)
+                _INITIALIZED_PG_GROUPS.add((dsn, group_key))
         except (psycopg.Error, OSError, subprocess.SubprocessError):
             if pg_conn is not None:
-                pg_conn.close()
+                _release_pg(dsn, read_only=False, conn=pg_conn, broken=True)
                 pg_conn = None
+
         if pg_conn is not None:
+            broken = False
             try:
                 yield DualConnection(pg_conn, True, "neon")
-                pg_conn.commit()
+            except psycopg.Error:
+                broken = True
+                raise
             finally:
-                pg_conn.close()
+                _release_pg(dsn, read_only=False, conn=pg_conn, broken=broken)
             return
 
     config.STATE_DIR.mkdir(parents=True, exist_ok=True)
@@ -114,27 +170,30 @@ def claims_connection():
     global _LAST_CLAIMS_SOURCE
     if is_postgres():
         import psycopg
-        from psycopg.rows import dict_row
 
+        dsn = config.DATABASE_URL
         pg_conn = None
         try:
-            pg_conn = _pg_connect(
-                config.DATABASE_URL,
-                row_factory=dict_row,
-                options="-c default_transaction_read_only=on",
-            )
-            pg_conn.execute("SELECT 1 FROM claims LIMIT 1").fetchone()
+            pg_conn = _acquire_pg(dsn, read_only=True)
+            if dsn not in _VERIFIED_PG_CLAIMS:
+                pg_conn.execute("SELECT 1 FROM claims LIMIT 1").fetchone()
+                pg_conn.rollback()
+                _VERIFIED_PG_CLAIMS.add(dsn)
         except (psycopg.Error, OSError, subprocess.SubprocessError):
             if pg_conn is not None:
-                pg_conn.close()
+                _release_pg(dsn, read_only=True, conn=pg_conn, broken=True)
                 pg_conn = None
 
         if pg_conn is not None:
             _LAST_CLAIMS_SOURCE = "neon"
+            broken = False
             try:
                 yield DualConnection(pg_conn, True, "neon")
+            except psycopg.Error:
+                broken = True
+                raise
             finally:
-                pg_conn.close()
+                _release_pg(dsn, read_only=True, conn=pg_conn, broken=broken)
             return
 
     path = config.DATA_DIR / "database" / "lanesure_claims.db"

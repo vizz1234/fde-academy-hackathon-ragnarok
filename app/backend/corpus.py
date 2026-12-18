@@ -1,7 +1,7 @@
 """Read-only indexing and role-scoped search over LaneSure's built-in data room."""
 
-import os
 import json
+import os
 import re
 import sqlite3
 from contextlib import contextmanager

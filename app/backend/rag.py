@@ -1,6 +1,5 @@
 """Adapter connecting the LaneSure Workspace UI to the RAG engine (via HTTP `RAG_API_URL` or in-process `local`)."""
 
-from pathlib import Path
 import sys
 
 import httpx

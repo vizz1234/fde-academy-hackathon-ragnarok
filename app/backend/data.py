@@ -1,6 +1,6 @@
 """Read-only data explorer for LaneSure's Neon Postgres (online) or SQLite (fallback) DB."""
 
-from . import db
+from . import config, db
 
 TABLES = (
     "claim_items",
@@ -14,6 +14,8 @@ TABLES = (
     "surveys",
 )
 
+_SCHEMA_CACHE: dict[tuple[str, str], dict[str, list[str]]] = {}
+
 
 def _role(user_id):
     if user_id == "ST-031":
@@ -23,16 +25,35 @@ def _role(user_id):
     return "customer"
 
 
-def _columns(conn, table):
+def _cache_key(conn) -> tuple[str, str]:
+    target = config.DATABASE_URL if conn.is_pg else str(config.DATA_DIR)
+    return (conn.source, target)
+
+
+def _all_columns(conn) -> dict[str, list[str]]:
+    key = _cache_key(conn)
+    cached = _SCHEMA_CACHE.get(key)
+    if cached is not None:
+        return cached
+
+    schema: dict[str, list[str]] = {t: [] for t in TABLES}
     if conn.is_pg:
+        placeholders = ", ".join("?" for _ in TABLES)
         rows = conn.execute(
-            "SELECT column_name FROM information_schema.columns "
-            "WHERE table_schema = 'public' AND table_name = ? "
-            "ORDER BY ordinal_position",
-            (table,),
+            f"SELECT table_name, column_name FROM information_schema.columns "
+            f"WHERE table_schema = 'public' AND table_name IN ({placeholders}) "
+            f"ORDER BY table_name, ordinal_position",
+            TABLES,
         ).fetchall()
-        return [row["column_name"] for row in rows]
-    return [row[1] for row in conn.execute(f'PRAGMA table_info("{table}")')]
+        for row in rows:
+            schema[row["table_name"]].append(row["column_name"])
+    else:
+        for table in TABLES:
+            schema[table] = [
+                row[1] for row in conn.execute(f'PRAGMA table_info("{table}")')
+            ]
+    _SCHEMA_CACHE[key] = schema
+    return schema
 
 
 def tables_with_source(user_id) -> dict:
@@ -41,8 +62,9 @@ def tables_with_source(user_id) -> dict:
             "The data explorer is available to staff identities only."
         )
     with db.claims_connection() as conn:
+        schema = _all_columns(conn)
         return {
-            "tables": [{"name": table, "columns": _columns(conn, table)} for table in TABLES],
+            "tables": [{"name": table, "columns": schema[table]} for table in TABLES],
             "source": conn.source,
         }
 
@@ -59,7 +81,7 @@ def page(table, offset, limit, user_id):
             "The data explorer is available to staff identities only."
         )
     with db.claims_connection() as conn:
-        columns = _columns(conn, table)
+        columns = _all_columns(conn)[table]
         quoted = ", ".join(f'"{column}"' for column in columns)
         count_row = conn.execute(f'SELECT COUNT(*) AS cnt FROM "{table}"').fetchone()
         total = int(count_row["cnt"])

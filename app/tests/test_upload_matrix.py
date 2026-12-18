@@ -18,9 +18,9 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 temporary = tempfile.TemporaryDirectory()
 os.environ.setdefault("APP_STATE_DIR", temporary.name)
-from backend import extraction  # noqa: E402
-from backend.main import app  # noqa: E402
-from fastapi.testclient import TestClient  # noqa: E402
+from backend import extraction
+from backend.main import app
+from fastapi.testclient import TestClient
 
 CUSTOMER = {"X-User-ID": "CU-90001"}
 OTHER = {"X-User-ID": "CU-90002"}
@@ -38,8 +38,10 @@ def make_pdf(text: str) -> bytes:
     objs = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
-        b"/Resources << /Font << /F1 5 0 R >> >> >>",
+        (
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+            b"/Resources << /Font << /F1 5 0 R >> >> >>"
+        ),
         b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     ]
@@ -194,7 +196,7 @@ class UploadMatrix(unittest.TestCase):
             w.add_page(p)
         try:
             w.encrypt("secret", algorithm="RC4-128")
-        except Exception:
+        except Exception:  # noqa: BLE001
             self.skipTest("this pypdf build cannot write an encrypted test file")
         buf = io.BytesIO()
         w.write(buf)

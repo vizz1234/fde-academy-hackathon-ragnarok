@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("APP_STATE_DIR", tempfile.mkdtemp())
-from backend import extraction  # noqa: E402
+from backend import extraction
 
 LAYER = "Executive approval limit for West-3 flood losses is Rs 1,60,000 per claim under circular 2026/44."
 
@@ -105,11 +105,12 @@ class OcrTimeout(unittest.TestCase):
         def slow(*a, **k):
             raise RuntimeError("Tesseract process timeout")
 
-        with patch("backend.config.tesseract_path", return_value="tesseract"), patch.object(
-            pytesseract, "image_to_string", slow
+        with (
+            patch("backend.config.tesseract_path", return_value="tesseract"),
+            patch.object(pytesseract, "image_to_string", slow),
+            self.assertRaises(ValueError) as caught,
         ):
-            with self.assertRaises(ValueError) as caught:
-                extraction.ocr(Image.new("RGB", (10, 10)))
+            extraction.ocr(Image.new("RGB", (10, 10)))
         self.assertIn("too long", str(caught.exception).lower())
 
 

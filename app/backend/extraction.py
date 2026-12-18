@@ -239,7 +239,7 @@ def _transcribe_wav(path: Path) -> str:
         raise ValueError(
             "The speech service is unavailable right now. Try again later or upload a text copy."
         ) from exc
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise ValueError("The audio could not be transcribed. Upload a text copy.") from exc
     text = (text or "").strip()
     if not text:
