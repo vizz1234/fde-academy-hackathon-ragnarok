@@ -41,7 +41,7 @@ def health():
         "ocr": bool(tesseract_path()),
         "identity_mode": "hackathon_demo",
         "storage": "gcs" if blob_store.is_online() else "local volume",
-        "database": "postgres" if db.is_postgres() else "sqlite",
+        "database": "neon" if db.last_claims_source() == "neon" or db.is_postgres() else "sqlite",
         "corpus": corpus.stats(),
     }
 
@@ -63,7 +63,7 @@ def list_documents(owner: Annotated[str, Depends(identity)]):
 @app.get("/api/data/tables")
 def list_data_tables(owner: Annotated[str, Depends(identity)]):
     try:
-        return {"tables": data.tables(owner)}
+        return data.tables_with_source(owner)
     except PermissionError as exc:
         raise HTTPException(403, str(exc)) from exc
     except FileNotFoundError as exc:

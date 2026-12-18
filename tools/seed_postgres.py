@@ -1,9 +1,13 @@
 """Idempotently seed LaneSure's 9 read-only claims tables and app tables into PostgreSQL."""
 
 import os
+import re
+import socket
 import sqlite3
+import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 import psycopg
 
@@ -138,6 +142,24 @@ LOAD_ORDER = [
 ]
 
 
+def _connect_pg(dsn: str):
+    host = urlparse(dsn).hostname or ""
+    try:
+        socket.getaddrinfo(host, 5432)
+        return psycopg.connect(dsn)
+    except OSError:
+        out = subprocess.check_output(
+            ["nslookup", host, "8.8.8.8"], text=True, stderr=subprocess.STDOUT
+        )
+        ips = re.findall(r"Addresses?:\s*([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)", out)
+        if not ips:
+            ips = re.findall(r"\b((?:\d{1,3}\.){3}\d{1,3})\b", out)
+            ips = [ip for ip in ips if ip != "8.8.8.8"]
+        if not ips:
+            raise
+        return psycopg.connect(dsn, hostaddr=ips[0])
+
+
 def main() -> int:
     dsn = os.getenv("DATABASE_URL", "").strip()
     if not dsn:
@@ -149,7 +171,7 @@ def main() -> int:
 
     src = sqlite3.connect(SQLITE_PATH.as_uri() + "?mode=ro", uri=True)
     try:
-        with psycopg.connect(dsn) as dst:
+        with _connect_pg(dsn) as dst:
             with dst.cursor() as cur:
                 for ddl in PG_SCHEMAS:
                     cur.execute(ddl)

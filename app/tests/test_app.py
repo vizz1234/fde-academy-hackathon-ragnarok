@@ -509,18 +509,25 @@ class WorkspaceTests(unittest.TestCase):
         self.assertFalse(blob_store.is_online())
         self.assertFalse(db.is_postgres())
 
+        offline_tables = self.client.get(
+            "/api/data/tables", headers={"X-User-ID": "ST-003"}
+        ).json()
+        self.assertEqual(offline_tables["source"], "sqlite")
+
         mock_blob = unittest.mock.MagicMock()
         mock_client = unittest.mock.MagicMock()
         mock_client.bucket.return_value.blob.return_value = mock_blob
 
         with (
             patch.object(config, "GCS_BUCKET", "lanesure-test-bucket"),
-            patch.object(config, "DATABASE_URL", "postgresql://user:pass@127.0.0.1:1/db"),
+            patch.object(
+                config, "DATABASE_URL", "postgresql://user:pass@127.0.0.1:1/db"
+            ),
             patch("google.cloud.storage.Client", return_value=mock_client),
         ):
             online_health = self.client.get("/health").json()
             self.assertEqual(online_health["storage"], "gcs")
-            self.assertEqual(online_health["database"], "postgres")
+            self.assertEqual(online_health["database"], "neon")
 
             staged = blob_store.stage_for_extraction("abc.txt", b"hello gcs")
             mock_blob.upload_from_string.assert_called_once_with(b"hello gcs")
@@ -530,8 +537,12 @@ class WorkspaceTests(unittest.TestCase):
             blob_store.delete_blob("abc.txt")
             mock_blob.delete.assert_called_once()
 
-            res = self.client.get("/api/data/tables", headers={"X-User-ID": "ST-003"})
-            self.assertEqual(res.status_code, 503)
+            # Unreachable Neon falls back seamlessly to local SQLite
+            fallback_res = self.client.get(
+                "/api/data/tables", headers={"X-User-ID": "ST-003"}
+            )
+            self.assertEqual(fallback_res.status_code, 200)
+            self.assertEqual(fallback_res.json()["source"], "sqlite")
 
 
 if __name__ == "__main__":
