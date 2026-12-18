@@ -66,5 +66,18 @@
     "label": "27_Fax_Inbox/fax_2026-12-11_0937.pdf:p1",
     "text": "UNREADABLE DOCUMENT / ILLEGIBLE FAX.\nOnly the transmission header is partially visible:\n10: ~~E~~ AX (Note: 'E' is struck through / crossed out; corrected final reading is AX) 11/12/202609:37 EROM:SORVEYORDESK PUNE\nLANESURECIAIMSDESK P.1/1\nRE:CL-26-0001255 (HyundeiVenueMH128E4880)\n中业\nThe body of this fax is severely degraded/washed out and CANNOT be read.",
     "unreadable": true
+  },
+  "auth_pydantic_v1:9417bcf3a38b41dc7b87": {
+    "is_valid_authorisation": true,
+    "policyholder_name": "Vikram Bose",
+    "policy_no": "LS-PC-26-004303",
+    "claim_nos": [
+      "CL-26-0002846"
+    ],
+    "authorised_person_name": "Karan Bose",
+    "authorised_person_phone": "02406 91381",
+    "authorised_person_relationship": "son",
+    "scope_of_authorisation": "receive information about the status of the claim and the amount payable on it",
+    "is_signed": true
   }
 }

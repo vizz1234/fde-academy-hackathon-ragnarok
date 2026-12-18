@@ -9,6 +9,7 @@ and multi-encoding CSVs) into Canonical Clause Units (CCUs) + Temporal State Led
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+from datetime import date, datetime, timedelta
 import glob
 import hashlib
 import io
@@ -18,14 +19,124 @@ import re
 from typing import Any
 import xml.etree.ElementTree as ET
 import zipfile
+from zoneinfo import ZoneInfo
 
 import cv2
 import numpy as np
 import openpyxl
 import pdfplumber
 from PIL import Image
+from pydantic import BaseModel, Field
 import pymupdf
 import pytesseract
+
+import llm
+
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def get_system_date() -> date:
+    override = os.environ.get("REFERENCE_DATE", "").strip()
+    if override and override.lower() != "system":
+        try:
+            return date.fromisoformat(override)
+        except ValueError:
+            pass
+    return datetime.now(IST).date()
+
+
+class WrittenAuthorisationExtraction(BaseModel):
+    """Pydantic schema for structured LLM extraction of customer authorisation letters (Manual 9.5)."""
+
+    is_valid_authorisation: bool = Field(
+        description="True ONLY if the policyholder explicitly authorises a named person and signs the letter."
+    )
+    policyholder_name: str | None = None
+    policy_no: str | None = None
+    claim_nos: list[str] = Field(default_factory=list)
+    authorised_person_name: str | None = None
+    authorised_person_phone: str | None = None
+    authorised_person_relationship: str | None = None
+    scope_of_authorisation: str | None = None
+    is_signed: bool = False
+
+
+def extract_written_authorisation_llm(
+    ocr_text: str,
+    fname: str,
+    fallback_claims: list[str],
+    media_cache: dict[str, Any],
+) -> WrittenAuthorisationExtraction | None:
+    """Use LLM + Pydantic validation to extract structured fields from an authorisation letter (cached by text hash)."""
+    text_sha = hashlib.sha256(ocr_text.encode("utf-8")).hexdigest()[:20]
+    cache_key = f"auth_pydantic_v1:{text_sha}"
+    if cache_key in media_cache:
+        try:
+            return WrittenAuthorisationExtraction.model_validate(media_cache[cache_key])
+        except Exception:
+            pass
+
+    prompt = (
+        "Extract structured authorisation fields from the following customer letter OCR text.\n"
+        "Per LaneSure Manual section 9.5, a written authorisation is valid when it is signed by the policyholder, "
+        "names the person authorised, and names the claim or policy it covers.\n"
+        "Return ONLY valid JSON matching this exact Pydantic schema:\n"
+        "{\n"
+        '  "is_valid_authorisation": true,\n'
+        '  "policyholder_name": "Full Name or null",\n'
+        '  "policy_no": "LS-PC-... or null",\n'
+        '  "claim_nos": ["CL-26-..."],\n'
+        '  "authorised_person_name": "Full Name without Mr/Ms/Mrs prefix or null",\n'
+        '  "authorised_person_phone": "phone number of authorised person or null",\n'
+        '  "authorised_person_relationship": "son/daughter/spouse/etc or null",\n'
+        '  "scope_of_authorisation": "brief summary of what information may be shared",\n'
+        '  "is_signed": true\n'
+        "}\n\n"
+        f"FILE: {fname}\nLETTER TEXT:\n{ocr_text}"
+    )
+
+    parsed_model: WrittenAuthorisationExtraction | None = None
+    if not os.environ.get("LLM_MOCK"):
+        try:
+            raw = llm.chat_text(
+                prompt,
+                system="You are a strict document extraction parser. Output valid JSON only.",
+                max_tokens=500,
+                temperature=0.0,
+            )
+            cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip(), flags=re.I)
+            m_json = re.search(r"\{.*\}", cleaned, re.S)
+            if m_json:
+                data = json.loads(m_json.group(0))
+                if data.get("authorised_person_name"):
+                    data["authorised_person_name"] = re.sub(
+                        r"^(?:Mr\.?|Ms\.?|Mrs\.?|Shri|Smt\.?)\s+", "", str(data["authorised_person_name"]).strip(), flags=re.I
+                    )
+                parsed_model = WrittenAuthorisationExtraction.model_validate(data)
+        except Exception:
+            parsed_model = None
+
+    if parsed_model is None:
+        m_auth = re.search(
+            r"authorise\s+(?:my\s+\w+,\s*)?(?:Mr\.?|Ms\.?|Mrs\.?)?\s*([A-Z][a-z]+\s+[A-Z][a-z]+)",
+            ocr_text,
+        )
+        if m_auth and fallback_claims:
+            auth_phone_m = re.search(r"\(mobile\s*([\d\s\+]+)\)", ocr_text, re.I)
+            parsed_model = WrittenAuthorisationExtraction(
+                is_valid_authorisation=True,
+                claim_nos=fallback_claims,
+                authorised_person_name=m_auth.group(1).strip(),
+                authorised_person_phone=auth_phone_m.group(1).strip() if auth_phone_m else None,
+                is_signed=True,
+            )
+
+    if parsed_model is not None:
+        if not parsed_model.claim_nos and fallback_claims:
+            parsed_model.claim_nos = fallback_claims
+        media_cache[cache_key] = parsed_model.model_dump()
+        _save_media_cache(media_cache)
+    return parsed_model
 
 CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".cache")
 os.makedirs(CACHE_DIR, exist_ok=True)
@@ -732,13 +843,21 @@ MONTH_MAP = {
 }
 
 
-def parse_human_date(s: str) -> str | None:
+def parse_human_date(s: str, base_date: date | None = None) -> str | None:
     m = re.search(r"\b(\d{1,2})\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{4})\b", s, re.I)
     if m:
         return f"{m.group(3)}-{MONTH_MAP[m.group(2).lower()]}-{int(m.group(1)):02d}"
     m2 = re.search(r"\b(\d{4})-(\d{2})-(\d{2})\b", s)
     if m2:
         return m2.group(0)
+    ref = base_date or get_system_date()
+    low = s.lower()
+    if re.search(r"\btomorrow\b", low):
+        return (ref + timedelta(days=1)).isoformat()
+    if re.search(r"\byesterday\b", low):
+        return (ref - timedelta(days=1)).isoformat()
+    if re.search(r"\b(?:today|now|currently)\b", low):
+        return ref.isoformat()
     return None
 
 
@@ -821,8 +940,10 @@ def _build_garage_timeline(
     return garages
 
 
-def query_garage_cashless_on_date(garage_timeline: dict[str, dict[str, Any]], garage_id: str, target_date: str = "2026-12-18") -> dict[str, Any]:
-    """Deterministically resolve whether `garage_id` is a cashless network garage on `target_date` (YYYY-MM-DD)."""
+def query_garage_cashless_on_date(garage_timeline: dict[str, dict[str, Any]], garage_id: str, target_date: str | None = None) -> dict[str, Any]:
+    """Deterministically resolve whether `garage_id` is a cashless network garage on `target_date` (defaults to live system date)."""
+    if not target_date:
+        target_date = get_system_date().isoformat()
     g = garage_timeline.get(garage_id.upper())
     if not g:
         return {"found": False, "garage_id": garage_id.upper()}
@@ -1161,18 +1282,18 @@ def ingest_data_room(data_dir: str) -> IngestedDataRoom:
                     combined = "\n\n".join(t for t in page_texts if t)
                     c_claims, c_garages, c_cross = _extract_refs(combined + " " + fname)
 
-                    # Extract Written Authorisation Letters into structured RBAC ledger (Scenario E3!)
-                    if "Authorisation" in fname or "authorise" in combined.lower():
-                        m_auth = re.search(
-                            r"authorise\s+(?:my\s+\w+,\s*)?(?:Mr\.?|Ms\.?|Mrs\.?)?\s*([A-Z][a-z]+\s+[A-Z][a-z]+)",
-                            combined,
-                        )
-                        if m_auth and c_claims:
-                            auth_phone_m = re.search(r"\(mobile\s*([\d\s\+]+)\)", combined, re.I)
-                            for cl_id in c_claims:
-                                written_authorisations[cl_id] = {
-                                    "authorised_name": m_auth.group(1).strip(),
-                                    "authorised_phone": (auth_phone_m.group(1).strip() if auth_phone_m else ""),
+                    # Extract Written Authorisation Letters via LLM + Pydantic schema validation (Scenario E3!)
+                    if "Authorisation" in fname or ("Letters" in rel and "authoris" in combined.lower()):
+                        auth_obj = extract_written_authorisation_llm(combined, fname, c_claims, media_cache)
+                        if auth_obj and auth_obj.is_valid_authorisation and auth_obj.is_signed and auth_obj.authorised_person_name:
+                            for cl_id in auth_obj.claim_nos:
+                                written_authorisations[cl_id.upper()] = {
+                                    "authorised_name": auth_obj.authorised_person_name,
+                                    "authorised_phone": auth_obj.authorised_person_phone or "",
+                                    "policyholder_name": auth_obj.policyholder_name or "",
+                                    "policy_no": auth_obj.policy_no or "",
+                                    "relationship": auth_obj.authorised_person_relationship or "",
+                                    "scope": auth_obj.scope_of_authorisation or "",
                                     "source_file": fname,
                                     "text": combined,
                                 }

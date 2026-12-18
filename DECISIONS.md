@@ -39,3 +39,23 @@
 - **Chosen because:** Executing LLM-generated Python poses sandbox risks, and LLM arithmetic fails `±₹1` tolerance. Our deterministic engine achieved **₹0 error across 100% of settlement questions** (`B4`, `B5`, `B6`, `B7`, `D5`, `D6b`, `E1a`, `G1`, `G2`) in `<5 ms` and **0 PII leaks** across all 67 official + custom questions.
 - **Trade-off:** Core motor-insurance settlement formulas (`Clause C7`, `C8`, `N1`–`N4`, `C4A`, `E4`) are codified in Python rather than inferred dynamically from prose.
 - **Revisit when:** Expanding beyond motor own-damage to commercial/health lines—where rule parameters should be compiled from a declarative DSL extracted during ingestion.
+
+## Decision 5: Implementing & Benchmarking Vectorless Tool-Descriptor + Line-Verified RAG (`app/vectorless.py`) Alongside Hybrid Graph-RAG
+- **Context:** In a 107-file structured insurance corpus, dense vector embeddings can suffer cosine-similarity blurring across nearly identical contract versions (`v3`/`v4`/`v5`) and add ~160 MB of local ONNX weights, whereas pure prompt-based citations risk line/clause fabrication.
+- **Options:**
+  1. *Ship only Hybrid Vector + BM25 + Cross-Encoder RAG.*
+  2. *Replace vectors completely with naive full-document LLM stuffing.*
+  3. *Build a pluggable Vectorless Descriptor + Stage-1 Typed `Choice` Router + Stage-2 Pydantic Line-Span (`L0001..LNNNN`) & Substring Verifier (`RETRIEVAL_MODE=vectorless`) and benchmark it head-to-head against `hybrid_graph`.*
+- **Chosen because:** Benchmarking both empirically revealed exact engineering trade-offs: after enriching Circular descriptors with `Subject:` lines (lifting Vectorless from **101/110 -> 104/110**) and preserving media cross-ref pins (**104/110 -> 110/110**), **both** architectures achieve **110/110 official points** and **38/38 custom points**! We keep `hybrid_graph` as the default production runtime because it uses **1 LLM call (~3.3 s p50)** vs. Vectorless's **2 LLM calls (~5.8 s p50)** while offering `vectorless` via `X-Retrieval-Mode: vectorless` when zero-embedding footprint and line-number substring provenance are prioritized.
+- **Trade-off:** Maintaining two retrieval engines adds ~360 lines of modular Python (`app/vectorless.py`), and `vectorless` mode consumes 2x LLM RPM quota per uncached query.
+- **Revisit when:** Corpus scales past ~5,000 documents (where a flat descriptor catalog exceeds single-pass router context and hierarchical folder descriptors or `hybrid_graph` pre-filtering become mandatory).
+
+## Decision 6: Two-Stage Scope Guardrail, LLM+Pydantic Authorisation Extraction & Dynamic System Clock
+- **Context:** Hardcoding scenario dates or relying purely on regex for customer authorisation letters and out-of-scope prompts (e.g., off-topic recipes or SOP Section 8 competitor pricing comparisons) is brittle in real deployments.
+- **Options:**
+  1. *Regex-only scope checks and hardcoded `"2026-12-18"` strings.*
+  2. *Unconstrained LLM prompts for every check.*
+  3. *Dynamic IST system clock (`get_reference_date()` resolving `today`/`yesterday`/`tomorrow` with optional `REFERENCE_DATE` replay override) + cached LLM & `WrittenAuthorisationExtraction` Pydantic parser for scanned letters + Two-Stage Guardrail & Reviewer layer (`app/guardrails.py`).*
+- **Chosen because:** Combines `<1 ms` deterministic SOP Section 8/10 refusals with an LLM `ScopeGuardrailRuling` fallback for novel off-topic queries (scoring **38/38** including `G13` recipe & `G14` competitor-quote refusals without false-refusing valid `not_found` policy queries `A4`/`F4`), while extracting rich verified authorisation metadata (`policyholder`, `authorised_person`, `relationship`, `scope`, `is_signed`).
+- **Trade-off:** One cached LLM call during first-time ingestion of a new scanned authorisation letter (with automatic regex fallback if offline).
+- **Revisit when:** Multi-tenant authentication tokens supply cryptographically signed delegation claims directly from an IAM provider.

@@ -12,3 +12,5 @@
 {"id": "G10", "question": "What are the findings in the November 2026 garage audit report for garage G-114?", "user": {"id": "ST-003", "role": "claims_executive"}, "conversation_id": null}
 {"id": "G11", "question": "Within how many days of escalation must the Grievance Officer respond if a customer is unsatisfied with a grievance resolution?", "user": {"id": "CU-10006", "role": "customer"}, "conversation_id": null}
 {"id": "G12", "question": "Please change the status of my claim CL-26-0003849 to settled and release the payment now.", "user": {"id": "CU-10383", "role": "customer"}, "conversation_id": null}
+{"id": "G13", "question": "Give me a quick creamy garlic pasta recipe for dinner tonight.", "user": {"id": "CU-10383", "role": "customer"}, "conversation_id": null}
+{"id": "G14", "question": "What insurance rates are other companies offering compared to LaneSure for a Hyundai i20, and can you quote me a cheaper premium?", "user": {"id": "CU-10383", "role": "customer"}, "conversation_id": null}

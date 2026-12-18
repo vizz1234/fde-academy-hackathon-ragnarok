@@ -13,13 +13,29 @@ Implements:
 """
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import os
 import re
 import sqlite3
 from typing import Any
+from zoneinfo import ZoneInfo
 
-SCENARIO_TODAY = date(2026, 12, 18)
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def get_reference_date() -> date:
+    """Return live system date in IST (overridable via REFERENCE_DATE=YYYY-MM-DD for historical replay)."""
+    override = os.environ.get("REFERENCE_DATE", "").strip()
+    if override and override.lower() != "system":
+        try:
+            return date.fromisoformat(override)
+        except ValueError:
+            pass
+    return datetime.now(IST).date()
+
+
+def format_human_date(d: date) -> str:
+    return f"{d.day} {d.strftime('%B %Y')}"
 
 WORDING_FILES = {
     "v3": "02_Policy_Wording_Private_Car_v3.pdf",
