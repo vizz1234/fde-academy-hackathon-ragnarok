@@ -7,6 +7,7 @@ DATA_DIR = Path(os.getenv("DATA_DIR", str(APP_DIR.parent / "data"))).resolve()
 STATE_DIR = Path(os.getenv("APP_STATE_DIR", str(APP_DIR / ".state"))).resolve()
 RAG_URL = os.getenv("RAG_API_URL", "")
 RAG_KEY = os.getenv("RAG_API_KEY", "")
+SIU_PDF_PASSWORD = os.getenv("SIU_PDF_PASSWORD", "Satara#SIU-1126")
 MAX_BYTES = 10 * 1024 * 1024
 TYPES = {
     ".pdf",
@@ -19,6 +20,7 @@ TYPES = {
     ".csv",
     ".docx",
     ".xlsx",
+    ".wav",
 }
 
 

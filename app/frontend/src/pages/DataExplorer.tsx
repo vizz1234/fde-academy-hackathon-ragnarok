@@ -10,7 +10,7 @@ export function DataExplorer({ user }: { user: Identity }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const headers = { "X-User-ID": user.id };
+  const headers = { "X-User-ID": user.id, "X-User-Role": user.role };
 
   async function loadTables() {
     setLoading(true);
@@ -24,6 +24,7 @@ export function DataExplorer({ user }: { user: Identity }) {
     } catch (e) {
       setError((e as Error).message);
       setTables([]);
+      setData(null);
     } finally {
       setLoading(false);
     }
@@ -40,7 +41,9 @@ export function DataExplorer({ user }: { user: Identity }) {
         { headers },
       );
       setData((current) =>
-        append && current ? { ...next, rows: [...current.rows, ...next.rows] } : next,
+        append && current
+          ? { ...next, rows: [...current.rows, ...next.rows] }
+          : next,
       );
     } catch (e) {
       setError((e as Error).message);
@@ -55,7 +58,7 @@ export function DataExplorer({ user }: { user: Identity }) {
 
   useEffect(() => {
     if (selected) void loadPage(selected);
-  }, [selected]);
+  }, [selected, user.id]);
 
   function exportVisible() {
     if (!data) return;
@@ -81,17 +84,22 @@ export function DataExplorer({ user }: { user: Identity }) {
     <div className="data-page">
       <div className="page-top">
         <div>
-          <span className="eyebrow">READ-ONLY CLAIMS DATABASE</span>
           <h1>Data explorer</h1>
-          <p>Inspect the supplied SQLite records without changing them.</p>
+          <p>Inspect read-only SQLite claims records (staff identities only).</p>
         </div>
-        <button className="secondary" onClick={() => void loadPage(selected)}>
-          <RefreshCw size={16} /> Refresh
+        <button
+          className="secondary"
+          disabled={!selected || loading}
+          onClick={() => void loadPage(selected)}
+        >
+          <RefreshCw size={16} />
+          <span>Refresh</span>
         </button>
       </div>
+
       <div className="data-toolbar">
         <label className="table-select">
-          <Database size={18} /> <span>Table</span>
+          <Database size={17} /> <span>Table</span>
           <select
             aria-label="Database table"
             value={selected}
@@ -107,19 +115,22 @@ export function DataExplorer({ user }: { user: Identity }) {
           </select>
           <ChevronDown size={15} />
         </label>
-        <span className="data-note">100 rows load at a time</span>
+        <span className="data-note">100 rows loaded per page</span>
         {data && (
           <button className="secondary" onClick={exportVisible}>
-            <Download size={15} /> Export visible
+            <Download size={15} />
+            <span>Export visible CSV</span>
           </button>
         )}
       </div>
+
       {error && (
         <div className="notice error" role="alert">
           {error}
           <button onClick={() => setError("")}>Dismiss</button>
         </div>
       )}
+
       {loading ? (
         <div className="empty">
           <span className="spinner" /> Loading database…
@@ -130,7 +141,8 @@ export function DataExplorer({ user }: { user: Identity }) {
             <div>
               <h2>{data.table}</h2>
               <p>
-                Showing {data.rows.length} of {data.total.toLocaleString()} records.
+                Showing {data.rows.length} of {data.total.toLocaleString()}{" "}
+                records.
               </p>
             </div>
             <span className="badge ready">Read-only</span>
@@ -138,7 +150,11 @@ export function DataExplorer({ user }: { user: Identity }) {
           <div className="table-scroll">
             <table>
               <thead>
-                <tr>{data.columns.map((column) => <th key={column}>{column}</th>)}</tr>
+                <tr>
+                  {data.columns.map((column) => (
+                    <th key={column}>{column}</th>
+                  ))}
+                </tr>
               </thead>
               <tbody>
                 {data.rows.map((row, index) => (
@@ -167,9 +183,13 @@ export function DataExplorer({ user }: { user: Identity }) {
         </section>
       ) : (
         <div className="empty">
-          <Database size={36} />
-          <h3>Choose a table</h3>
-          <p>Select a table to inspect its records.</p>
+          <Database size={34} />
+          <h3>No table available</h3>
+          <p>
+            {user.role === "customer"
+              ? "Switch to a staff demo identity (ST-003 or ST-031) to inspect database tables."
+              : "Select a table above to inspect its records."}
+          </p>
         </div>
       )}
     </div>

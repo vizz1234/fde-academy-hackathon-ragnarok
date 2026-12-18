@@ -26,6 +26,14 @@ export type DocumentRecord = {
   created: string;
   blocks?: { text: string; locator: string }[];
 };
+export type CorpusDocument = {
+  path: string;
+  name: string;
+  size: number;
+  access_level: string;
+  status: string;
+  message: string;
+};
 export type DataTable = { name: string; columns: string[] };
 export type DataPage = {
   table: string;

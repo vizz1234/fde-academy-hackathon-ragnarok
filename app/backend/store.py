@@ -68,7 +68,7 @@ def remove(doc_id, owner):
         db.execute("DELETE FROM documents WHERE id=? AND owner=?", (doc_id, owner))
 
 
-def search(question, owner):
+def search(question, owner, document_ids: list[str] | None = None):
     terms = set(re.findall(r"\w{3,}", question.lower())) - {
         "the",
         "what",
@@ -80,6 +80,7 @@ def search(question, owner):
         "how",
         "can",
     }
+    attached = set(document_ids or [])
     with connection() as db:
         rows = db.execute(
             "SELECT id,name,blocks FROM documents WHERE owner=? AND status='ready'",
@@ -87,8 +88,10 @@ def search(question, owner):
         ).fetchall()
     hits = []
     for row in rows:
-        for block in json.loads(row["blocks"]):
-            score = len(terms & set(re.findall(r"\w{3,}", block["text"].lower())))
+        is_attached = row["id"] in attached
+        for idx, block in enumerate(json.loads(row["blocks"])):
+            overlap = len(terms & set(re.findall(r"\w{3,}", block["text"].lower())))
+            score = overlap + (5 if is_attached and (overlap or idx < 3) else 0)
             if score:
                 hits.append(
                     {
