@@ -1,33 +1,36 @@
 """Per-conversation, user-scoped memory for follow-up questions."""
 
-import sqlite3
-from contextlib import contextmanager
+from . import db
 
-from .config import STATE_DIR
+SQLITE_DDL = [
+    """CREATE TABLE IF NOT EXISTS turns (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        conversation_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        question TEXT NOT NULL,
+        answer TEXT NOT NULL,
+        claim_no TEXT,
+        policy_no TEXT,
+        created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )"""
+]
+
+PG_DDL = [
+    """CREATE TABLE IF NOT EXISTS turns (
+        id SERIAL PRIMARY KEY,
+        conversation_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        question TEXT NOT NULL,
+        answer TEXT NOT NULL,
+        claim_no TEXT,
+        policy_no TEXT,
+        created TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP::TEXT)
+    )"""
+]
 
 
-@contextmanager
 def connection():
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(STATE_DIR / "conversations.sqlite3", timeout=10)
-    db.row_factory = sqlite3.Row
-    db.execute(
-        """CREATE TABLE IF NOT EXISTS turns (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            conversation_id TEXT NOT NULL,
-            user_id TEXT NOT NULL,
-            question TEXT NOT NULL,
-            answer TEXT NOT NULL,
-            claim_no TEXT,
-            policy_no TEXT,
-            created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        )"""
-    )
-    try:
-        yield db
-        db.commit()
-    finally:
-        db.close()
+    return db.state_connection("conversations.sqlite3", "memory", SQLITE_DDL, PG_DDL)
 
 
 def record_turn(
@@ -40,8 +43,8 @@ def record_turn(
 ):
     if not conversation_id:
         return
-    with connection() as db:
-        db.execute(
+    with connection() as conn:
+        conn.execute(
             """INSERT INTO turns
                (conversation_id, user_id, question, answer, claim_no, policy_no)
                VALUES (?, ?, ?, ?, ?, ?)""",
@@ -52,8 +55,8 @@ def record_turn(
 def last_context(conversation_id: str | None, user_id: str) -> dict | None:
     if not conversation_id:
         return None
-    with connection() as db:
-        rows = db.execute(
+    with connection() as conn:
+        rows = conn.execute(
             """SELECT question, answer, claim_no, policy_no
                FROM turns
                WHERE conversation_id = ? AND user_id = ?

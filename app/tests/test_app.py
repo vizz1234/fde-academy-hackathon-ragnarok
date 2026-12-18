@@ -500,6 +500,39 @@ class WorkspaceTests(unittest.TestCase):
         ).json()
         self.assertFalse(any(e["document_id"] == doc["id"] for e in other["evidence"]))
 
+    def test_dual_mode_online_offline_selection(self):
+        from backend import blob_store, config, db
+
+        offline_health = self.client.get("/health").json()
+        self.assertEqual(offline_health["storage"], "local volume")
+        self.assertEqual(offline_health["database"], "sqlite")
+        self.assertFalse(blob_store.is_online())
+        self.assertFalse(db.is_postgres())
+
+        mock_blob = unittest.mock.MagicMock()
+        mock_client = unittest.mock.MagicMock()
+        mock_client.bucket.return_value.blob.return_value = mock_blob
+
+        with (
+            patch.object(config, "GCS_BUCKET", "lanesure-test-bucket"),
+            patch.object(config, "DATABASE_URL", "postgresql://user:pass@127.0.0.1:1/db"),
+            patch("google.cloud.storage.Client", return_value=mock_client),
+        ):
+            online_health = self.client.get("/health").json()
+            self.assertEqual(online_health["storage"], "gcs")
+            self.assertEqual(online_health["database"], "postgres")
+
+            staged = blob_store.stage_for_extraction("abc.txt", b"hello gcs")
+            mock_blob.upload_from_string.assert_called_once_with(b"hello gcs")
+            self.assertTrue(staged.exists())
+            blob_store.finish_staging("abc.txt")
+            self.assertFalse(staged.exists())
+            blob_store.delete_blob("abc.txt")
+            mock_blob.delete.assert_called_once()
+
+            res = self.client.get("/api/data/tables", headers={"X-User-ID": "ST-003"})
+            self.assertEqual(res.status_code, 503)
+
 
 if __name__ == "__main__":
     try:
