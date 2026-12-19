@@ -875,6 +875,46 @@ p {
   animation: spin 0.9s linear infinite;
 }
 
+.icon-button .wave {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 22px;
+}
+
+.icon-button .wave i {
+  display: block;
+  width: 3px;
+  min-height: 5px;
+  border-radius: 2px;
+  background: currentColor;
+  transition: height 70ms linear;
+}
+
+.icon-button.dictating-wave {
+  animation: mic-ring 1.5s ease-out infinite;
+}
+
+@keyframes mic-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(180, 70, 54, 0.35);
+  }
+  100% {
+    box-shadow: 0 0 0 10px rgba(180, 70, 54, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .icon-button.dictating-wave {
+    animation: none;
+  }
+}
+
+.icon-button .spin {
+  animation: spin 0.9s linear infinite;
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
