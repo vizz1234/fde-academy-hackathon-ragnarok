@@ -10,7 +10,7 @@ A claims-desk assistant for LaneSure General Insurance. Customers and staff ask 
 |---|---|
 | **Live assistant** | [Open the app](https://lanesure-app-69228809927.asia-south1.run.app/) · [`POST /ask`](https://lanesure-app-69228809927.asia-south1.run.app/docs) · [Try `/ask` in the browser (`/docs`)](https://lanesure-app-69228809927.asia-south1.run.app/docs) |
 | **Voice (D9)** | [Hands-free voice page](https://lanesure-app-69228809927.asia-south1.run.app/voice), or the mic button in the main app |
-| **Video walkthrough** | [ADD THE UNLISTED VIDEO LINK BEFORE 9 AM] (8 to 10 minutes) |
+| **Video walkthrough** | [Watch the video (Google Drive)](https://drive.google.com/drive/folders/1JCUMNHDvtk86TZ2W8CquuEJLbphEhSh8?usp=sharing) |
 | **Team** | See [TEAM.md](TEAM.md) |
 | **Score** | **110 of 110** checked points · 44 of 44 scenarios · voice (D9) shown in the video |
 
