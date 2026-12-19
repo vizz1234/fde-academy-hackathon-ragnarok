@@ -191,9 +191,10 @@ async def intent(payload: dict):
     """Small talk ("can you hear me?") is answered here and never sent to /ask; everything else is a query."""
     text = payload.get("text") if isinstance(payload, dict) else None
     after = isinstance(payload, dict) and payload.get("after_query") is True
-    result = smalltalk.classify(text, after_query=after)
+    has_context = isinstance(payload, dict) and payload.get("has_context") is True
+    result = smalltalk.classify(text, after_query=after, has_context=has_context)
     if result.pop("maybe", False):  # the rules are unsure: a model may say yes, anything else stays off-topic
-        if await gate_llm.is_insurance(text, after):
+        if await gate_llm.is_insurance(text, after or has_context):
             return {"kind": "query"}
     return result
 

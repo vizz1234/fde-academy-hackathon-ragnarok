@@ -8,7 +8,8 @@ import {
   AudioLines,
   X,
 } from "lucide-react";
-import { api } from "../api";
+import { api, isTransient } from "../api";
+import { isBackReference, withEarlierAnswer } from "../components/followUp";
 import type { DocumentRecord, Identity, Reply } from "../types";
 import { VoiceButton } from "../components/VoiceButton";
 import { AnswerCard } from "../components/AnswerCard";
@@ -193,20 +194,39 @@ export function Chat({ user }: { user: Identity }) {
     ]);
     abort.current = new AbortController();
     const timeout = setTimeout(() => abort.current?.abort(), 55000);
+    // "Explain the above response": /ask sees one question at a time, so carry the earlier question and answer.
+    const earlier = [...turns].reverse().find((t) => t.reply && t.reply.answer);
+    const sentQuestion =
+      earlier?.reply && isBackReference(text)
+        ? withEarlierAnswer(text, earlier.question, earlier.reply.answer)
+        : text;
+    const body = JSON.stringify({
+      question: sentQuestion,
+      user: { id: user.id, role: user.role },
+      conversation_id: conversation.current,
+      document_ids: readyAttachments
+        .map((a) => a.id)
+        .filter((id): id is string => Boolean(id)),
+    });
     try {
-      const reply = await api<Reply>("/ask", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          question: text,
-          user: { id: user.id, role: user.role },
-          conversation_id: conversation.current,
-          document_ids: readyAttachments
-            .map((a) => a.id)
-            .filter((id): id is string => Boolean(id)),
-        }),
-        signal: abort.current.signal,
-      });
+      let reply: Reply | undefined;
+      // The platform answers 429/502/503/504 while an instance starts or a new version rolls out; /ask only reads,
+      // so repeating it is safe. Two quiet retries, then show the message.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          reply = await api<Reply>("/ask", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body,
+            signal: abort.current.signal,
+          });
+          break;
+        } catch (err) {
+          if (!isTransient(err) || attempt >= 2) throw err;
+          await new Promise((r) => setTimeout(r, 3000 * (attempt + 1)));
+          if (abort.current?.signal.aborted) throw err;
+        }
+      }
       setTurns((t) =>
         t.map((turn, i) => (i === t.length - 1 ? { ...turn, reply } : turn)),
       );
@@ -236,6 +256,7 @@ export function Chat({ user }: { user: Identity }) {
     (text, answer) =>
       setTurns((t) => [...t, { question: text, localAnswer: answer }]),
     user.id,
+    () => turns.some((t) => t.reply && t.reply.answer),
   );
   const talking = voice.state !== "off";
   const [dictating, setDictating] = useState(false); // the mic icon is recording or transcribing

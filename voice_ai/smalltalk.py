@@ -71,6 +71,15 @@ _FOLLOWUP = re.compile(
     r"और|फिर|क्यों|उसका|उसकी|इसका|इसकी|इसमें|उसमें|कितना|कितनी|कितने|समझा|विस्तार"
 )
 MAX_FOLLOWUP_TOKENS = 10
+# A clear pointer back to an answer already on screen ("explain the above response", "ऊपर वाला समझाओ").
+# It is only trusted when the page says an answer exists (has_context), however long ago it was given.
+_BACKREF = re.compile(
+    r"\b(above|previous|previously|earlier|last (answer|response|reply)|(that|this|the|your) (answer|response|reply)|"
+    r"explain (it|that|this)|(in )?(simple|simpler|easy|easier) (words|terms|language)|simplif\w*|summari[sz]e|"
+    r"what (does|do) (that|this|it) mean|what do you mean|upar|pichhle|pichle|samjhao|samjha do|aasan)\b|"
+    r"ऊपर|पिछल|पहले (वाल|का|की)|समझाओ|समझा दो|समझाइए|समझाइये|आसान|सरल|उसको explain|इसको explain|उसे explain|इसे explain"
+)
+MAX_BACKREF_TOKENS = 16
 _QUESTION_WORDS = re.compile(r"\b(kitn\w*|kab|kya|kaun|kahan|kaise|how|what|when|where|which|who)\b|क्या|कितन|कब|कहाँ|कहां|कौन|कैसे")
 _POSTPOSITIONS = {"में", "पर", "को", "से", "mein", "par", "ko", "se", "tak", "तक"}
 # ---- unfinished sentences ----------------------------------------------------------------------------------
@@ -185,8 +194,9 @@ def _conversation_topic(norm: str):
     return None
 
 
-def classify(text, after_query: bool = False) -> dict:
+def classify(text, after_query: bool = False, has_context: bool = False) -> dict:
     """What is this utterance? `after_query`: the previous turn was an insurance question (enables follow-ups).
+    `has_context`: an answer is already on screen (typed or spoken), which lets an explicit back-reference through.
 
     Returns one of
       {"kind": "query"}                                  send to /ask
@@ -220,6 +230,8 @@ def classify(text, after_query: bool = False) -> dict:
             return {"kind": "repeat", "reply": pick("repeat_none"), "lang": lang}
         if topic:
             return {"kind": "smalltalk", "topic": topic, "reply": pick(topic), "lang": lang, "end": topic == "bye"}
+    if has_context and len(tokens) <= MAX_BACKREF_TOKENS and _BACKREF.search(norm):
+        return {"kind": "query"}
     if after_query and len(tokens) <= MAX_FOLLOWUP_TOKENS and _FOLLOWUP.search(norm):
         return {"kind": "query"}
     # not clearly insurance, not clearly chit-chat: `maybe` lets the caller ask the model before giving up
