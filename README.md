@@ -16,6 +16,24 @@ A claims-desk assistant for LaneSure General Insurance. Customers and staff ask 
 
 ---
 
+## What is new in our design
+
+Most RAG systems search for *similar text*. Insurance needs the *rule in force*. Seven ideas make the difference, each one measured:
+
+| # | Idea | What it does | Proof |
+|---|---|---|---|
+| 1 | **Legal-Git: a version history for rules** | Every clause carries an authority rank (contract > circular > manual > FAQ; drafts, proposals, archive copies and other insurers = no effect). A graph follows footnotes (†), defined terms and chains of circulars (2026/33 → 36 → 43) to the rule actually in force, and can say *why* the others lost. | Checked points **105 → 110**; cross-reference scenarios F1, F2 went from failing to passing |
+| 2 | **Clause units, not pages** | 107 files become 397 clause units, each labelled with document type, version, effective dates, status, region and authority. Citations point at `clause C8`, not "page 4". | Deciding-clause recall@5 **0% → 100%** (13 of 13) |
+| 3 | **Claim IDs as single words** | Search treats `CL-26-0004802` as one token instead of splitting it into "cl" and "26", so an ID question finds that claim, not hundreds of lookalike rows. | File recall@5 **81.6% → 97.4%** |
+| 4 | **Trust the pixels, not the text layer** | Every page with an image is read by two OCR engines, even when the PDF has text. One scanned circular hides a wrong number (₹1,60,000) in its text layer; the picture says ₹1,00,000. A strikethrough check reads corrected handwriting. | Scenarios E1 and E2 answered from the scan, not the trap |
+| 5 | **Two brains: a fast local one, a slow AI one** | Checking access, searching, re-ranking and every rupee calculation run locally in code. The AI model only turns finished facts into a sentence: at most **one** call per question, **zero** when declining. | Answer time **27.4 s → 3.7 s** uncached; exact rupees every time |
+| 6 | **A three-architecture bake-off** | We built three retrieval designs behind the same `/ask` (hybrid graph, vectorless with an ML router, vectorless with an AI router) and measured where each one breaks. All score 110/110; only one stays fast as the library grows. | At 10,000 documents: **290 ms** vs **97.7 s** (337× slower) |
+| 7 | **Answers that improve safely** | A thumbs-down becomes a regression test and a proposed fix. The fix goes live only if it passes the evaluation gate, with one-click rollback (`/workbench`). | Every answer is traced; see [EVALUATION.md](EVALUATION.md) |
+
+On top of that, the same `/ask` speaks: voice questions in English or Hinglish go through Sarvam's code-mix speech-to-text and come back as speech, with the sources still on screen.
+
+---
+
 ## Every page on the live site
 
 | Page | What you can do there |
