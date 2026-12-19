@@ -52,6 +52,30 @@ def record_turn(
         )
 
 
+def history(conversation_id: str | None, user_id: str, limit: int = 40) -> list[dict]:
+    """Saved question/answer pairs of one conversation, oldest first, only for that user."""
+    if not conversation_id:
+        return []
+    with connection() as conn:
+        rows = conn.execute(
+            """SELECT question, answer FROM turns
+               WHERE conversation_id = ? AND user_id = ?
+               ORDER BY id DESC LIMIT ?""",
+            (conversation_id, user_id, int(limit)),
+        ).fetchall()
+    return [{"question": r["question"], "answer": r["answer"]} for r in reversed(rows)]
+
+
+def latest_conversation(user_id: str) -> str | None:
+    """The user's most recent conversation id, so a returning user can pick up where they stopped."""
+    with connection() as conn:
+        row = conn.execute(
+            "SELECT conversation_id FROM turns WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+            (user_id,),
+        ).fetchone()
+    return row["conversation_id"] if row else None
+
+
 def last_context(conversation_id: str | None, user_id: str) -> dict | None:
     if not conversation_id:
         return None
