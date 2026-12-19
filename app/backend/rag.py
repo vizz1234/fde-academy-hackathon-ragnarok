@@ -33,10 +33,21 @@ def _call_inprocess_rag(
     retrieval_mode: str | None = None,
     channel: str = "chat_ui",
 ) -> dict:
+    import importlib.util
+
     app_dir_str = str(APP_DIR)
     if app_dir_str not in sys.path:
         sys.path.insert(0, app_dir_str)
-    import app as rag_engine
+    if "lanesure_rag_app" in sys.modules:
+        rag_engine = sys.modules["lanesure_rag_app"]
+    elif "app" in sys.modules and hasattr(sys.modules["app"], "ask"):
+        rag_engine = sys.modules["app"]
+    else:
+        spec = importlib.util.spec_from_file_location("lanesure_rag_app", APP_DIR / "app.py")
+        assert spec and spec.loader
+        rag_engine = importlib.util.module_from_spec(spec)
+        sys.modules["lanesure_rag_app"] = rag_engine
+        spec.loader.exec_module(rag_engine)
 
     ask_obj = rag_engine.Ask(
         question=req_dict["question"],

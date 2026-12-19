@@ -2231,3 +2231,277 @@ dialog::backdrop {
   color: #67766b;
   font-size: 13px;
 }
+
+
+/* Interactive 5-Stage RAG Architecture Pipeline Flowchart */
+.flow-diagram-card {
+  background: linear-gradient(180deg, #f8faf5 0%, #f2f6ec 100%);
+  border: 1px solid #d7e1ce;
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.flow-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.flow-tabs {
+  display: inline-flex;
+  background: #e7eee0;
+  padding: 4px;
+  border-radius: 9px;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.flow-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 13px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: #355046;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.flow-tab.selected {
+  background: #ffffff;
+  color: #16332e;
+  box-shadow: 0 1px 3px rgba(22, 51, 46, 0.12);
+}
+
+.flow-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #1f7a54;
+  display: inline-block;
+}
+
+.flow-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.flow-rail {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(165px, 1fr));
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.flow-step-wrap {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  min-width: 0;
+}
+
+.flow-node {
+  flex: 1;
+  background: #ffffff;
+  border: 1.5px solid #d5e0cc;
+  border-radius: 10px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: 0 1px 2px rgba(24, 48, 42, 0.04);
+}
+
+.flow-node.tone-local {
+  border-top: 3.5px solid #1f7a54;
+}
+
+.flow-node.tone-verify {
+  border-top: 3.5px solid #2c6e8f;
+}
+
+.flow-node.tone-llm {
+  border-top: 3.5px solid #c66a27;
+  background: #fffdf9;
+}
+
+.flow-node-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.flow-step-num {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #637569;
+}
+
+.flow-chip {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.flow-chip.chip-local {
+  background: #e4f3eb;
+  color: #185e40;
+}
+
+.flow-chip.chip-verify {
+  background: #e3eff6;
+  color: #1f5470;
+}
+
+.flow-chip.chip-llm {
+  background: #fbece0;
+  color: #9c4d14;
+}
+
+.flow-node-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #17322e;
+  font-size: 13.5px;
+}
+
+.flow-node p {
+  margin: 0;
+  font-size: 11.8px;
+  line-height: 1.4;
+  color: #53665b;
+}
+
+.flow-arrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.flow-scale-strip {
+  background: #ffffff;
+  border: 1px solid #dce5d3;
+  border-radius: 10px;
+  padding: 11px 14px;
+  display: grid;
+  gap: 9px;
+}
+
+.flow-scale-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: #29423c;
+}
+
+.flow-legend {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  color: #5d7064;
+}
+
+.leg-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+  margin-right: 4px;
+}
+
+.leg-dot.local {
+  background: #1f7a54;
+}
+
+.leg-dot.verify {
+  background: #2c6e8f;
+}
+
+.leg-dot.llm {
+  background: #c66a27;
+}
+
+.flow-bars {
+  display: grid;
+  gap: 6px;
+}
+
+.flow-bar-row {
+  display: grid;
+  grid-template-columns: 145px 1fr 74px;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.flow-bar-row.highlight {
+  background: #f2f7ed;
+}
+
+.flow-bar-label {
+  font-weight: 600;
+  color: #213a35;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.flow-bar-label em {
+  font-style: normal;
+  color: #1f7a54;
+}
+
+.flow-bar-track {
+  height: 9px;
+  background: #ebf0e5;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.flow-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.flow-bar-fill.fast {
+  background: linear-gradient(90deg, #1d5143, #2b7a62);
+}
+
+.flow-bar-fill.warn {
+  background: linear-gradient(90deg, #c66a27, #b44636);
+}
+
+.flow-bar-val {
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: #1b3530;
+}

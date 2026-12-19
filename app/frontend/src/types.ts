@@ -288,8 +288,28 @@ export type WorkbenchOverview = {
     } | null;
   }[];
 };
+// Demo customers: the ones the official scenarios ask as (see scenarios/questions.jsonl).
+const demoCustomers: [string, string][] = [
+  ["CU-11738", "Bengaluru"],
+  ["CU-10004", "Pune"],
+  ["CU-10006", "Satara"],
+  ["CU-10011", "Mumbai"],
+  ["CU-10020", "Coimbatore"],
+  ["CU-10031", "Hyderabad"],
+  ["CU-10625", "Nashik"],
+  ["CU-10967", "Nashik"],
+  ["CU-11971", "Coimbatore"],
+  ["CU-12225", "Delhi"],
+  ["CU-12350", "Bengaluru"],
+  ["CU-12354", "Pune"],
+];
+
 export const identities: Identity[] = [
-  { id: "CU-11738", role: "customer", label: "Customer · CU-11738" },
+  ...demoCustomers.map(([id, city]): Identity => ({
+    id,
+    role: "customer",
+    label: `Customer · ${id} · ${city}`,
+  })),
   {
     id: "ST-003",
     role: "claims_executive",

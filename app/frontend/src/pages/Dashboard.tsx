@@ -1,15 +1,18 @@
 import { useEffect, useState } from "react";
 import {
   AlertTriangle,
+  ArrowUpRight,
   CheckCircle2,
   Cpu,
   Lock,
   RefreshCw,
   ShieldAlert,
+  Sliders,
   TrendingDown,
   Wallet,
 } from "lucide-react";
 import { api } from "../api";
+import { ArchitectureFlowchart } from "../components/ArchitectureFlowchart";
 import type { DashboardSummary, Identity, RetrievalMode } from "../types";
 
 const CORPUS_SCALE_OPTIONS = ["100", "500", "2000", "10000"] as const;
@@ -32,7 +35,10 @@ export function Dashboard({ user }: { user: Identity }) {
   const [error, setError] = useState("");
   const [monthlyQueries, setMonthlyQueries] = useState(25000);
   const [corpusScale, setCorpusScale] =
-    useState<(typeof CORPUS_SCALE_OPTIONS)[number]>("500");
+    useState<(typeof CORPUS_SCALE_OPTIONS)[number]>("100");
+  const [inspectedMode, setInspectedMode] =
+    useState<RetrievalMode>("hybrid_graph");
+  const workbenchUrl = import.meta.env.DEV ? "/workbench.html" : "/workbench";
 
   const headers = { "X-User-ID": user.id, "X-User-Role": user.role };
   const isManager = user.role === "claims_manager";
@@ -48,6 +54,7 @@ export function Dashboard({ user }: { user: Identity }) {
     try {
       const res = await api<DashboardSummary>("/api/dashboard", { headers });
       setData(res);
+      setInspectedMode(res.active_retrieval_mode);
     } catch (e) {
       setError((e as Error).message);
       setData(null);
@@ -73,6 +80,7 @@ export function Dashboard({ user }: { user: Identity }) {
       setData((prev) =>
         prev ? { ...prev, active_retrieval_mode: res.mode } : prev,
       );
+      setInspectedMode(res.mode);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -108,6 +116,14 @@ export function Dashboard({ user }: { user: Identity }) {
   );
   const scaleNum = Number(corpusScale);
   const recommendedArch = scaleNum <= 250 ? "vectorless_ml" : "hybrid_graph";
+  const recommendationReason =
+    scaleNum <= 100
+      ? "0 vector-DB upkeep + L0001..LNNNN line proof in <1s (1 LLM call)."
+      : scaleNum <= 500
+        ? "Crossover zone: O(N) ML climbs to 4.1s on CPU; hybrid_graph stays flat at 243 ms."
+        : scaleNum <= 2000
+          ? "O(N) wall hits vectorless (17.8s / 90k tok); hybrid_graph stays flat at 257 ms."
+          : "Enterprise scale: hybrid_graph stays 290 ms (337x faster than O(N) scan).";
 
   return (
     <div className="dashboard-page">
@@ -136,7 +152,7 @@ export function Dashboard({ user }: { user: Identity }) {
                 : "Fallback · Local SQLite"}
             </span>
           )}
-          <button
+            <button
             className="secondary"
             disabled={loading}
             onClick={() => void load()}
@@ -144,6 +160,11 @@ export function Dashboard({ user }: { user: Identity }) {
             <RefreshCw size={16} />
             <span>Refresh</span>
           </button>
+          <a className="fb-submit" href={workbenchUrl} style={{ textDecoration: "none" }}>
+            <Sliders size={15} />
+            <span>Traces & Harness Workbench</span>
+            <ArrowUpRight size={14} />
+          </a>
         </div>
       </div>
 
@@ -236,6 +257,7 @@ export function Dashboard({ user }: { user: Identity }) {
                     type="button"
                     disabled={savingMode}
                     className={`arch-card ${active ? "active" : ""}`}
+                    onMouseEnter={() => setInspectedMode(arch.id)}
                     onClick={() => void switchMode(arch.id)}
                   >
                     <div className="arch-card-top">
@@ -250,7 +272,6 @@ export function Dashboard({ user }: { user: Identity }) {
                         )}
                       </span>
                     </div>
-                    <p className="arch-desc">{arch.summary}</p>
                     <div className="arch-metrics">
                       <div>
                         <small>Score</small>
@@ -270,6 +291,17 @@ export function Dashboard({ user }: { user: Identity }) {
                 );
               })}
             </div>
+
+            <ArchitectureFlowchart
+              architectures={data.architectures}
+              activeMode={data.active_retrieval_mode}
+              inspectedMode={inspectedMode}
+              onInspect={setInspectedMode}
+              onActivate={(m) => void switchMode(m)}
+              corpusScale={corpusScale}
+              recommendedArch={recommendedArch}
+              savingMode={savingMode}
+            />
 
             <div className="simulator-box">
               <div className="sim-controls">
@@ -305,13 +337,15 @@ export function Dashboard({ user }: { user: Identity }) {
                 </div>
 
                 <div className="sim-recommendation">
-                  <small>Recommended at N = {scaleNum.toLocaleString()}</small>
+                  <small>
+                    Best fit @ N = {scaleNum.toLocaleString()}
+                    {scaleNum === 100 ? " (LaneSure today)" : ""}
+                  </small>
                   <strong>{recommendedArch}</strong>
-                  <span>
-                    System-1 deterministic engine handles ~35% of queries (
-                    {Math.round(monthlyQueries * 0.35).toLocaleString()}/mo)
-                    with 0 LLM calls.
-                  </span>
+                  <span>{recommendationReason}</span>
+                  <small style={{ display: "block", marginTop: "3px", opacity: 0.85 }}>
+                    Fast Gate handles ~12% ({Math.round(monthlyQueries * 0.12).toLocaleString()}/mo) in 0 LLM calls; ~88% ({Math.round(monthlyQueries * 0.88).toLocaleString()}/mo) run RAG.
+                  </small>
                 </div>
               </div>
 
