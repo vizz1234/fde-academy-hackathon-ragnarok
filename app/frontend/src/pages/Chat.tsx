@@ -51,18 +51,59 @@ export function Chat({ user }: { user: Identity }) {
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const conversation = useRef(crypto.randomUUID());
+  const conversation = useRef<string>(crypto.randomUUID());
   const bottom = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const abort = useRef<AbortController | null>(null);
 
   useEffect(() => () => abort.current?.abort(), []);
 
+  // Resume this identity's conversation after a reload or a later visit: the id is remembered per identity
+  // and the saved questions/answers come back from the server, which only returns the caller's own turns.
   useEffect(() => {
     setTurns([]);
     setAttachments([]);
     setError("");
-    conversation.current = crypto.randomUUID();
+    const key = "lanesure-conv:" + user.id;
+    const stored = localStorage.getItem(key);
+    conversation.current = stored || crypto.randomUUID();
+    let cancelled = false;
+    type Saved = {
+      conversation_id: string | null;
+      turns: { question: string; answer: string }[];
+    };
+    const path = stored
+      ? "/api/conversations/" + encodeURIComponent(stored)
+      : "/api/conversations/latest";
+    api<Saved>(path, { headers: { "X-User-ID": user.id } })
+      .then((saved) => {
+        if (cancelled) return;
+        if (!stored && saved.conversation_id) {
+          conversation.current = saved.conversation_id;
+        }
+        localStorage.setItem(key, conversation.current);
+        setTurns((current) =>
+          current.length
+            ? current
+            : saved.turns.map((t) => ({
+                question: t.question,
+                reply: {
+                  answer: t.answer,
+                  value: null,
+                  sources: [],
+                  refused: false,
+                  mode: "restored",
+                  evidence: [],
+                },
+              })),
+        );
+      })
+      .catch(() => {
+        if (!cancelled) localStorage.setItem(key, conversation.current);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [user.id]);
 
   useEffect(() => {
@@ -228,6 +269,7 @@ export function Chat({ user }: { user: Identity }) {
             setTurns([]);
             setAttachments([]);
             conversation.current = crypto.randomUUID();
+            localStorage.setItem("lanesure-conv:" + user.id, conversation.current);
           }}
         >
           <span>New conversation</span>
