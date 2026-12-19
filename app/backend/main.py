@@ -211,6 +211,28 @@ async def upload(
     return store.get(doc_id, owner)
 
 
+@app.get("/api/conversations/latest")
+def latest_conversation(owner: Annotated[str, Depends(identity)]):
+    conv = memory.latest_conversation(owner)
+    return {
+        "conversation_id": conv,
+        "turns": memory.history(conv, owner) if conv else [],
+    }
+
+
+@app.get("/api/conversations/{conversation_id}")
+def conversation_history(
+    conversation_id: str, owner: Annotated[str, Depends(identity)]
+):
+    # Scoped by the caller's own id: another user's conversation id returns nothing.
+    if not re.fullmatch(r"[A-Za-z0-9-]{8,64}", conversation_id):
+        raise HTTPException(400, "Invalid conversation id.")
+    return {
+        "conversation_id": conversation_id,
+        "turns": memory.history(conversation_id, owner),
+    }
+
+
 @app.get("/api/documents/{doc_id}")
 def preview(doc_id: str, owner: Annotated[str, Depends(identity)]):
     doc = store.get(doc_id, owner)
