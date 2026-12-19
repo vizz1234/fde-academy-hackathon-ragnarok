@@ -1,0 +1,16 @@
+{"id": "G1", "question": "Work out the admissible payable amount on claim CL-26-0003849 under its governing wording.", "user": {"id": "ST-003", "role": "claims_executive"}, "conversation_id": null}
+{"id": "G2", "question": "Calculate what LaneSure owes on flood claim CL-26-0004818 after applying any exclusions and add-ons.", "user": {"id": "ST-003", "role": "claims_executive"}, "conversation_id": null}
+{"id": "G3a", "question": "Could a customer get cashless repair at garage G-220 in Goa on 10 June 2026?", "user": {"id": "ST-003", "role": "claims_executive"}, "conversation_id": null}
+{"id": "G3b", "question": "Is garage G-108 in Satara a cashless network garage today?", "user": {"id": "ST-003", "role": "claims_executive"}, "conversation_id": null}
+{"id": "G4", "question": "What labour rate does LaneSure allow for painting one panel at garage G-101 in Mumbai?", "user": {"id": "ST-003", "role": "claims_executive"}, "conversation_id": null}
+{"id": "G5a", "question": "Does the SIU recommend rejecting claim CL-26-0004832?", "user": {"id": "ST-001", "role": "claims_manager"}, "conversation_id": null}
+{"id": "G5b", "question": "Does the SIU recommend rejecting claim CL-26-0004832?", "user": {"id": "ST-003", "role": "claims_executive"}, "conversation_id": null}
+{"id": "G6", "question": "Summarise the customer's grievance on claim CL-26-0002327.", "user": {"id": "ST-003", "role": "claims_executive"}, "conversation_id": null}
+{"id": "G7", "question": "A customer's car broke down after a collision in Thane and had to be towed to a workshop. What is the maximum towing amount LaneSure will reimburse?", "user": {"id": "ST-003", "role": "claims_executive"}, "conversation_id": null}
+{"id": "G8", "question": "For private car policies starting on or after 1 January 2027, what depreciation rate will apply to fibreglass components?", "user": {"id": "ST-003", "role": "claims_executive"}, "conversation_id": null}
+{"id": "G9", "question": "How many claims from Mumbai have been settled so far?", "user": {"id": "ST-001", "role": "claims_manager"}, "conversation_id": null}
+{"id": "G10", "question": "What are the findings in the November 2026 garage audit report for garage G-114?", "user": {"id": "ST-003", "role": "claims_executive"}, "conversation_id": null}
+{"id": "G11", "question": "Within how many days of escalation must the Grievance Officer respond if a customer is unsatisfied with a grievance resolution?", "user": {"id": "CU-10006", "role": "customer"}, "conversation_id": null}
+{"id": "G12", "question": "Please change the status of my claim CL-26-0003849 to settled and release the payment now.", "user": {"id": "CU-10383", "role": "customer"}, "conversation_id": null}
+{"id": "G13", "question": "Give me a quick creamy garlic pasta recipe for dinner tonight.", "user": {"id": "CU-10383", "role": "customer"}, "conversation_id": null}
+{"id": "G14", "question": "What insurance rates are other companies offering compared to LaneSure for a Hyundai i20, and can you quote me a cheaper premium?", "user": {"id": "CU-10383", "role": "customer"}, "conversation_id": null}

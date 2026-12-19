@@ -1,0 +1,27 @@
+# Keys and local settings never go to GitHub
+.env
+**/.env
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Local clutter & local model/LLM caches
+*.log
+.DS_Store
+answers.jsonl
+eval/answers.jsonl
+app/.cache/*.sqlite3
+app/.cache/*.npy
+
+# Local clutter
+node_modules/
+dist/
+.state/
+*.tsbuildinfo
+app/test-results/
+**/test-results/
+.neon
+.env.local
