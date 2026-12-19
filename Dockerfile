@@ -29,6 +29,8 @@ COPY --from=frontend /web/dist app/frontend/dist
 # (can also be overridden to http://127.0.0.1:8000/api/rag/ask or an external service URL at runtime).
 ENV RAG_API_URL="local"
 ENV RETRIEVAL_MODE="hybrid_graph"
+# Behind Cloud Run every request arrives from Google's proxy: use X-Forwarded-For so the voice rate limits are per visitor
+ENV VOICE_TRUST_PROXY="1"
 ENV LLM_CHAIN="https://openrouter.ai/api/v1|google/gemma-4-26b-a4b-it:free|OPENROUTER_API_KEY,https://openrouter.ai/api/v1|google/gemma-4-26b-a4b-it|OPENROUTER_API_KEY,https://openrouter.ai/api/v1|qwen/qwen3.7-flash|OPENROUTER_API_KEY,https://openrouter.ai/api/v1|nvidia/nemotron-3.5-lightning:free|OPENROUTER_API_KEY"
 
 # Pass OPENROUTER_API_KEY (and optional GROQ_API_KEY / SARVAM_API_KEY / DATABASE_URL / GCS_BUCKET) via Cloud Run env vars.

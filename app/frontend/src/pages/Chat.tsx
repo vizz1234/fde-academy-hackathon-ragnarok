@@ -43,6 +43,10 @@ const ROLE_SCOPE: Record<Identity["role"], string> = {
 
 export function Chat({ user }: { user: Identity }) {
   const [question, setQuestion] = useState("");
+  // Dictation: the box text before the phrase being spoken, so live drafts can replace each other.
+  const questionRef = useRef(question);
+  questionRef.current = question;
+  const phraseBase = useRef<string | null>(null);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [busy, setBusy] = useState(false);
@@ -193,6 +197,7 @@ export function Chat({ user }: { user: Identity }) {
     user.id,
   );
   const talking = voice.state !== "off";
+  const [dictating, setDictating] = useState(false); // the mic icon is recording or transcribing
   const VOICE_LABEL: Record<string, string> = {
     listening: "Listening… just speak, I'll answer when you pause.",
     transcribing: "Transcribing…",
@@ -379,14 +384,27 @@ export function Chat({ user }: { user: Identity }) {
                 Enter to send · Shift+Enter for new line
               </span>
               <VoiceButton
-                disabled={busy}
-                onText={setQuestion}
+                disabled={busy || talking}
+                resetKey={user.id}
+                onBusyChange={(b) => {
+                  if (b) phraseBase.current = null; // a new dictation starts from the box as it is now
+                  setDictating(b);
+                }}
+                onText={(t, final) => {
+                  // A live draft replaces the previous draft of the same phrase; a final closes the phrase.
+                  if (phraseBase.current === null) phraseBase.current = questionRef.current;
+                  const base = phraseBase.current;
+                  if (t) setQuestion(base.trim() ? base.trimEnd() + " " + t : t);
+                  if (final) phraseBase.current = null;
+                }}
                 onError={setError}
               />
               <button
                 type="button"
                 className={"icon-button " + (talking ? "recording" : "")}
-                disabled={!voiceSupported() || (busy && !talking)}
+                disabled={
+                  !voiceSupported() || dictating || (busy && !talking)
+                }
                 onClick={voice.toggle}
                 title={
                   voiceSupported()

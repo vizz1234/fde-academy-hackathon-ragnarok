@@ -17,6 +17,7 @@ from fastapi import FastAPI, Request  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
 
 from voice_ai import engines  # noqa: E402
+from voice_ai.realtime import router as realtime_router  # noqa: E402
 from voice_ai.router import router  # noqa: E402
 
 log = logging.getLogger("voice_ai.server")
@@ -30,6 +31,7 @@ async def lifespan(_app):
 
 app = FastAPI(title="LaneSure voice", lifespan=lifespan)
 app.include_router(router)
+app.include_router(realtime_router)
 
 
 @app.exception_handler(Exception)
