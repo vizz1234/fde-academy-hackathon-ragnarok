@@ -12,6 +12,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { api } from "../api";
+import { ArchitectureFlowchart } from "../components/ArchitectureFlowchart";
 import type { DashboardSummary, Identity, RetrievalMode } from "../types";
 
 const CORPUS_SCALE_OPTIONS = ["100", "500", "2000", "10000"] as const;
@@ -35,6 +36,8 @@ export function Dashboard({ user }: { user: Identity }) {
   const [monthlyQueries, setMonthlyQueries] = useState(25000);
   const [corpusScale, setCorpusScale] =
     useState<(typeof CORPUS_SCALE_OPTIONS)[number]>("100");
+  const [inspectedMode, setInspectedMode] =
+    useState<RetrievalMode>("hybrid_graph");
   const workbenchUrl = import.meta.env.DEV ? "/workbench.html" : "/workbench";
 
   const headers = { "X-User-ID": user.id, "X-User-Role": user.role };
@@ -51,6 +54,7 @@ export function Dashboard({ user }: { user: Identity }) {
     try {
       const res = await api<DashboardSummary>("/api/dashboard", { headers });
       setData(res);
+      setInspectedMode(res.active_retrieval_mode);
     } catch (e) {
       setError((e as Error).message);
       setData(null);
@@ -76,6 +80,7 @@ export function Dashboard({ user }: { user: Identity }) {
       setData((prev) =>
         prev ? { ...prev, active_retrieval_mode: res.mode } : prev,
       );
+      setInspectedMode(res.mode);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -113,12 +118,12 @@ export function Dashboard({ user }: { user: Identity }) {
   const recommendedArch = scaleNum <= 250 ? "vectorless_ml" : "hybrid_graph";
   const recommendationReason =
     scaleNum <= 100
-      ? "At LaneSure's current ~104-doc corpus, vectorless_ml eliminates chunking & vector-DB upkeep with 1 LLM call, sub-second local ML routing (~35 ms on GPU), and mathematical L0001..LNNNN line-span provenance (hybrid_graph is equally 110/110 if fastest CPU Stage-1 latency is preferred)."
+      ? "0 vector-DB upkeep + L0001..LNNNN line proof in <1s (1 LLM call)."
       : scaleNum <= 500
-        ? "Crossover zone: O(N) descriptor scoring in vectorless_ml climbs to 4.1 s on CPU (needs GPU batching), whereas hybrid_graph stays flat at 243 ms via O(log N) indexing + Top-25 reranking."
+        ? "Crossover zone: O(N) ML climbs to 4.1s on CPU; hybrid_graph stays flat at 243 ms."
         : scaleNum <= 2000
-          ? "Linear O(N) wall: vectorless_ml takes 17.8 s on CPU and vectorless_llm burns ~90,000 prompt tokens/query. hybrid_graph stays flat at 257 ms."
-          : "Enterprise scale (10,000+ docs): vectorless_ml hits 97.7 s (337x slower) and vectorless_llm overflows context (~450k tokens/query). hybrid_graph remains flat at 290 ms.";
+          ? "O(N) wall hits vectorless (17.8s / 90k tok); hybrid_graph stays flat at 257 ms."
+          : "Enterprise scale: hybrid_graph stays 290 ms (337x faster than O(N) scan).";
 
   return (
     <div className="dashboard-page">
@@ -252,6 +257,7 @@ export function Dashboard({ user }: { user: Identity }) {
                     type="button"
                     disabled={savingMode}
                     className={`arch-card ${active ? "active" : ""}`}
+                    onMouseEnter={() => setInspectedMode(arch.id)}
                     onClick={() => void switchMode(arch.id)}
                   >
                     <div className="arch-card-top">
@@ -266,7 +272,6 @@ export function Dashboard({ user }: { user: Identity }) {
                         )}
                       </span>
                     </div>
-                    <p className="arch-desc">{arch.summary}</p>
                     <div className="arch-metrics">
                       <div>
                         <small>Score</small>
@@ -286,6 +291,17 @@ export function Dashboard({ user }: { user: Identity }) {
                 );
               })}
             </div>
+
+            <ArchitectureFlowchart
+              architectures={data.architectures}
+              activeMode={data.active_retrieval_mode}
+              inspectedMode={inspectedMode}
+              onInspect={setInspectedMode}
+              onActivate={(m) => void switchMode(m)}
+              corpusScale={corpusScale}
+              recommendedArch={recommendedArch}
+              savingMode={savingMode}
+            />
 
             <div className="simulator-box">
               <div className="sim-controls">
@@ -322,15 +338,13 @@ export function Dashboard({ user }: { user: Identity }) {
 
                 <div className="sim-recommendation">
                   <small>
-                    Recommended at N = {scaleNum.toLocaleString()} docs
-                    {scaleNum === 100 ? " (LaneSure today: 104 docs)" : ""}
+                    Best fit @ N = {scaleNum.toLocaleString()}
+                    {scaleNum === 100 ? " (LaneSure today)" : ""}
                   </small>
                   <strong>{recommendedArch}</strong>
                   <span>{recommendationReason}</span>
-                  <small style={{ display: "block", marginTop: "4px", opacity: 0.85 }}>
-                    Pre-retrieval guardrails, RBAC & ambiguity gates short-circuit ~12% of queries (
-                    {Math.round(monthlyQueries * 0.12).toLocaleString()}/mo) in &lt;5 ms with 0 LLM calls across all modes; the remaining ~88% (
-                    {Math.round(monthlyQueries * 0.88).toLocaleString()}/mo) hit the selected RAG architecture below.
+                  <small style={{ display: "block", marginTop: "3px", opacity: 0.85 }}>
+                    Fast Gate handles ~12% ({Math.round(monthlyQueries * 0.12).toLocaleString()}/mo) in 0 LLM calls; ~88% ({Math.round(monthlyQueries * 0.88).toLocaleString()}/mo) run RAG.
                   </small>
                 </div>
               </div>
