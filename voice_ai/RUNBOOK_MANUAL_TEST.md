@@ -5,7 +5,8 @@ Use Chrome with headphones. Allow the microphone. "Expected" comes from `hackath
 Today in the data is 18 Dec 2026. Do not read any key or password on screen while recording.
 
 ## 0. Pre-flight (2 min)
-- [ ] `/health` shows `status: ok`, `rag: configured`, `database: neon`, `ocr: true`.
+- [ ] Cloud Run: the newest revision shows a green check and 100% traffic; Scaling shows **minimum instances = 1** (set it back to 0 after judging). Do not push another deploy while testing.
+- [ ] `/health` shows `status: ok`, `rag: configured`, `database: neon`, `ocr: true`. It should answer in about 1 s. A 429 after 10 s means an instance is still starting: wait and retry.
 - [ ] Ask one typed warm-up question and wait (the first one after idle can take 60 s or more). Then keep the tab warm.
 - [ ] Page source loads the new bundle: the dictation icon shows moving bars while you speak (live streaming build).
 
@@ -91,6 +92,21 @@ CU-12225 (CL-26-0001847), CU-10625 (two open claims CL-26-0005404 and CL-26-0002
 | How many claims from Pune have been settled? (B2) | 78 |
 | Is claim CL-26-0004577 flagged for fraud? | manager can see fraud flags; executive and customer cannot |
 
+## 3b. Saved conversations and follow-ups (new)
+Use customer **CU-11738**. Typed unless a row says voice.
+| # | Do | Pass when |
+|---|---|---|
+| R1 | Ask "What is the status of claim CL-26-0001184?", then reload the page (F5) | the question and answer are still there; sources panel is empty on a restored answer (known limit) |
+| R2 | Switch to ST-031, then back to CU-11738 | manager sees only their own chat; the customer's chat returns |
+| R3 | Press "New conversation", reload | stays empty; the old chat does not come back |
+| R4 | After R1, ask "And what amount was paid on it?" (no claim number) | answers about CL-26-0001184 (Rs 10,850) |
+| R5 | Ask "What is the compulsory deductible under the v3 policy for a car above 1500 cc?" (typed). Then type "Can you explain the above response?" | a real explanation of the Rs 2,000 deductible, not "I didn't understand" |
+| R6 | Same as R5 but the second question by voice conversation (waveform button): "ऊपर में जो response आया, उसको explain करोगी?" | it answers with the explanation; no "I can help with claims…" canned line |
+| R7 | In the voice conversation say "say that again" | it replays the last answer (does not call /ask) |
+| R8 | Ask the same typed question twice in one chat | second answer is not slower than the first (target: faster) |
+| R9 | Hold the first question for a moment after a deploy or idle period | if the service is busy you see "The service is busy or restarting…" only after two quiet retries, never "Request failed" |
+Timing note: a healthy deployed answer takes about 4 to 8 s; a first request after a restart can take much longer. Write down any answer over 20 s.
+
 ## 4. Isolation tests (nobody sees another user's data or context)
 Do these in one browser tab, switching identity with the menu. After each switch note that the chat starts fresh.
 | # | Steps | Pass when |
@@ -105,6 +121,8 @@ Do these in one browser tab, switching identity with the menu. After each switch
 | I8 | Upload a small file as CU-11738 (My uploads). Switch to ST-003, open My uploads | the file is not listed |
 | I9 | As ST-003 ask something that only the CU-11738 file contains | no source from that file |
 | I10 | As CU-11738 attach the file and ask about it, then ask a new question with NO attachment | follow-up should not cite the upload (known gap, see below) |
+| I11 | After R1, in the browser console run `localStorage.setItem('lanesure-conv:ST-031', localStorage.getItem('lanesure-conv:CU-11738'))`, switch to ST-031, reload | the manager sees **no** customer turns: the server returns only the caller's own turns for that id |
+| I12 | As ST-003 reload the page after R1 | executive's own chat or empty; never the customer's answer |
 
 ## 5. Uploads (type, PDF, images, audio). Sample files are in `data/documents`
 | # | Upload (as ST-003) | Expected | Notes |

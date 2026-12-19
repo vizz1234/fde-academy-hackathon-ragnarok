@@ -22,3 +22,13 @@ export function withEarlierAnswer(
     `Explain that earlier answer in plain words, using only what it says and the policy and claim records.)`
   );
 }
+
+// "claim 260003896" / "claim 26 0003896" (speech-to-text and typing often drop "CL-"): the 9 digits after the word
+// "claim" are the year 26 plus a 7-digit number, i.e. CL-26-0003896. Without this /ask sees no claim at all and
+// a follow-up like "is it mine?" falls back to whichever claim was discussed earlier in the conversation.
+const BARE_CLAIM =
+  /(?<![A-Za-z0-9_])(claim(?:\s+(?:number|no\.?|id))?|क्लेम(?:\s+नंबर)?)\s*[:#]?\s*(?:CL[\s-]*)?26[\s-]*(\d{7})(?!\d)/gi;
+
+export function normaliseClaimIds(text: string): string {
+  return text.replace(BARE_CLAIM, (_m, word: string, tail: string) => `${word} CL-26-${tail}`);
+}

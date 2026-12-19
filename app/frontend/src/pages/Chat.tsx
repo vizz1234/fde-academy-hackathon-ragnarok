@@ -9,7 +9,11 @@ import {
   X,
 } from "lucide-react";
 import { api, isTransient } from "../api";
-import { isBackReference, withEarlierAnswer } from "../components/followUp";
+import {
+  isBackReference,
+  normaliseClaimIds,
+  withEarlierAnswer,
+} from "../components/followUp";
 import type { DocumentRecord, Identity, Reply } from "../types";
 import { VoiceButton } from "../components/VoiceButton";
 import { AnswerCard } from "../components/AnswerCard";
@@ -180,6 +184,8 @@ export function Chat({ user }: { user: Identity }) {
     );
     const hasUploading = attachments.some((item) => item.status === "uploading");
     if (!text.trim() || busy || hasUploading) return undefined;
+    // "claim 260003896" -> "claim CL-26-0003896", so the question names a real claim (shown as understood).
+    text = normaliseClaimIds(text);
 
     setError("");
     setBusy(true);
