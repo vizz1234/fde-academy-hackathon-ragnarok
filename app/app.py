@@ -60,7 +60,11 @@ class RuntimeState:
         self.brain: retrieval.HybridLegalBrain | None = None
         self.vbrain: vectorless.VectorlessDescriptorBrain | None = None
         self.db: engine.ClaimsDBEngine | None = None
+        # Keyed by "<user_id>::<conversation_id>" so one user can never inherit another user's context.
         self.sessions: dict[str, dict[str, Any]] = {}
+        # Per-conversation answer memo: a repeated question returns the stored, already role-redacted reply.
+        self.answer_memo: dict[tuple, tuple[float, dict[str, Any]]] = {}
+        self.memo_lock = threading.Lock()
 
     def ensure_loaded(
         self,
@@ -79,6 +83,38 @@ class RuntimeState:
 
 STATE = RuntimeState()
 STATE.ensure_loaded()
+
+MEMO_TTL_S = 900.0
+MEMO_MAX = 300
+
+
+def _session_key(user_id: str, conv_id: str | None) -> str | None:
+    return f"{user_id}::{conv_id}" if conv_id else None
+
+
+def _memo_key(user: Any, conv_id: str, mode: str, question: str, claim_ids: list[str], policy_ids: list[str], garage_ids: list[str]) -> tuple:
+    norm_q = re.sub(r"\s+", " ", question.strip().lower()).rstrip("?.! ")
+    return (user.id, user.role, conv_id, mode, norm_q, tuple(claim_ids), tuple(policy_ids), tuple(garage_ids))
+
+
+def _memo_get(key: tuple) -> dict[str, Any] | None:
+    with STATE.memo_lock:
+        hit = STATE.answer_memo.get(key)
+        if not hit:
+            return None
+        if time.time() - hit[0] > MEMO_TTL_S:
+            STATE.answer_memo.pop(key, None)
+            return None
+        return json.loads(json.dumps(hit[1]))
+
+
+def _memo_put(key: tuple, payload: dict[str, Any]) -> None:
+    snap = {k: v for k, v in payload.items() if k != "trace_id"}
+    with STATE.memo_lock:
+        if len(STATE.answer_memo) >= MEMO_MAX:
+            oldest = min(STATE.answer_memo, key=lambda k: STATE.answer_memo[k][0])
+            STATE.answer_memo.pop(oldest, None)
+        STATE.answer_memo[key] = (time.time(), json.loads(json.dumps(snap)))
 
 app = FastAPI(
     title="LaneSure Claims Desk Assistant",
@@ -388,7 +424,8 @@ def ask(
 
     # Load Episodic Session Memory (in-memory fast map + durable user-isolated SQLite/Postgres store)
     t_mem = time.perf_counter()
-    prior_session = STATE.sessions.get(conv_id, {}) if conv_id else {}
+    skey = _session_key(user.id, conv_id)
+    prior_session = STATE.sessions.get(skey, {}) if skey else {}
     if conv_id and not prior_session:
         prior_session = h_memory.load_episodic_session(conv_id, user.id)
 
@@ -419,6 +456,21 @@ def ask(
         policy_ids = list(prior_session["policy_ids"])
     if not garage_ids and prior_session.get("garage_ids"):
         garage_ids = list(prior_session["garage_ids"])
+
+    # Repeat of the same question in the same conversation by the same user/role/mode on the same entities:
+    # return the stored (already role-redacted) reply. Guardrails above have just run again for this request.
+    memo_key = (
+        _memo_key(user, conv_id, mode, question, claim_ids, policy_ids, garage_ids)
+        if conv_id and not req.evidence
+        else None
+    )
+    if memo_key is not None:
+        memo_hit = _memo_get(memo_key)
+        if memo_hit is not None:
+            return _finalize(
+                memo_hit,
+                llm_meta={"model": "answer_memo", "cached": True, "fallback_hops": 0, "latency_ms": 0.0, "prompt_chars": 0},
+            )
 
     # Match Manager-Promoted Procedural Playbook Rules (0 LLM calls; corpus-hash drift protected!)
     aug_question, procedural_hints, matched_rules = h_memory.match_active_procedural_rules(question)
@@ -452,7 +504,7 @@ def ask(
                 + "\n\nWhich claim number would you like me to check?"
             )
             if conv_id:
-                STATE.sessions[conv_id] = {"claim_ids": [], "policy_ids": [], "garage_ids": [], "last_question": question}
+                STATE.sessions[skey] = {"claim_ids": [], "policy_ids": [], "garage_ids": [], "last_question": question}
                 h_memory.record_episodic_turn(conv_id, user.id, user.role, [], [], [], question, ans)
             return _finalize({
                 "answer": ans,
@@ -586,7 +638,7 @@ def ask(
     )
 
     if conv_id:
-        STATE.sessions[conv_id] = {
+        STATE.sessions[skey] = {
             "claim_ids": claim_ids,
             "policy_ids": policy_ids,
             "garage_ids": garage_ids,
@@ -701,6 +753,8 @@ def ask(
         tb.add_span("post_audit_and_redaction", (time.perf_counter() - t_a0) * 1000.0)
         if conv_id and not final_v.get("refused"):
             h_memory.record_episodic_turn(conv_id, user.id, user.role, claim_ids, policy_ids, garage_ids, question, final_v["answer"])
+            if memo_key is not None:
+                _memo_put(memo_key, final_v)
         return _finalize(final_v, llm_meta=llm_meta)
 
     # --- STEP 7B: ARCHITECTURE A (Default) — Hybrid ONNX Vector + BM25 + Cross-Encoder + Legal-Git Graph ---
@@ -834,6 +888,8 @@ def ask(
     tb.add_span("post_audit_and_redaction", (time.perf_counter() - t_a0) * 1000.0)
     if conv_id and not final_h.get("refused"):
         h_memory.record_episodic_turn(conv_id, user.id, user.role, claim_ids, policy_ids, garage_ids, question, final_h["answer"])
+        if memo_key is not None:
+            _memo_put(memo_key, final_h)
     return _finalize(final_h, llm_meta=llm_meta)
 
 
