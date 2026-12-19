@@ -6,7 +6,7 @@ A dual-process (**System-1 Local ONNX + Neuro-Symbolic / System-2 Open-Source LL
 
 | | |
 |---|---|
-| **Live assistant** | `https://YOUR-CLOUD-RUN-URL/ask` (React Workspace at `/`, Hands-Free Voice UI at `/voice`, Data Explorer at `/data`, OpenAPI at `/docs`) |
+| **Live assistant** | `https://YOUR-CLOUD-RUN-URL/ask` (React Workspace at `/`, Hands-Free Voice UI at `/voice`, Data Explorer at `/data`, Manager Dashboard at `/dashboard`, **Outer-Loop Harness Workbench at `/workbench`**, OpenAPI at `/docs`) |
 | **Video walkthrough** | `[PASTE-UNLISTED-VIDEO-LINK-HERE]` (8–10 minutes) |
 | **Team** | See [TEAM.md](TEAM.md) |
 
@@ -20,6 +20,7 @@ A dual-process (**System-1 Local ONNX + Neuro-Symbolic / System-2 Open-Source LL
    - *Example:* Reads struck-through `~~98,400~~` vs. corrected **`1,62,400 km`** on `SV-26-0002811_field_note.jpg`, catches the poisoned text layer in `Circular_LS-CL-2026-44_scanned.pdf` (`Rs 1,60,000` text vs. **`₹1,00,000`** visual scan!), and computes grievance resolution deadlines from `helpline_recording_0412.wav`.
 3. **Neuro-Symbolic Actuarial Settlement Engine & Dual-Gate RBAC/PII Firewall (`₹0 Math Error, 0 Leaks`):** Computes exact rupee payouts in pure Python (`v3`/`v4`/`v5`, completed-month vehicle age, 2-claim `Nil Dep` exhaustion, `v5` `₹5,000` consumables cap, `>75% IDV` Constructive Total Loss, and Region West-3 flood circulars), verifies scanned written authorisation letters (`Authorisation_CL-26-0002846_scan.pdf`), neutralizes planted prompt injections, and deterministically masks phones, emails, and 12-digit Aadhaar numbers.
    - *Example:* *"Calculate what we owe on claim CL-26-0004501 after depreciation and deductibles."* -> **`₹31,210`** (`Nil Depreciation` exhausted on 3rd policy-year claim per `03_Addon_Covers_Wording.pdf, clause N3`).
+4. **4-Pillar Outer-Loop Workbench Harness (`/workbench` + `app/harness/`):** Wraps the fast inner loop with **3-Tier RBAC & Corpus-Hash-Protected Memory** (Episodic, Claim/Entity, and Versioned Procedural Playbook), **OpenTelemetry Multi-Span Observability & Drift Alerts**, **Online Reference-Free + Offline Root-Cause Evals**, and an **Eval-Gated Feedback -> Improvement Loop** (👎 Flag/Correction -> Auto-Regression Test + Synonym/Procedural Patch -> Eval Gate -> `v1 -> v2` Live Promotion & 1-Click Rollback).
 
 ---
 

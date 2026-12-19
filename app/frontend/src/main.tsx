@@ -6,6 +6,7 @@ import { Chat } from "./pages/Chat";
 import { Documents } from "./pages/Documents";
 import { DataExplorer } from "./pages/DataExplorer";
 import { Dashboard } from "./pages/Dashboard";
+import { Workbench } from "./pages/Workbench";
 import { identities, type Identity } from "./types";
 import "./styles.css";
 function App() {
@@ -38,6 +39,8 @@ function App() {
           <DataExplorer user={user} />
         ) : page === "dashboard" ? (
           <Dashboard user={user} />
+        ) : page === "workbench" ? (
+          <Workbench user={user} />
         ) : (
           <Chat user={user} />
         )}

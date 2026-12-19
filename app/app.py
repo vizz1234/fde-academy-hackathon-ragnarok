@@ -38,6 +38,9 @@ if APP_DIR not in sys.path:
 
 import engine  # noqa: E402
 import guardrails  # noqa: E402
+from harness import evals as h_evals  # noqa: E402
+from harness import memory as h_memory  # noqa: E402
+from harness import observability as h_obs  # noqa: E402
 import ingest  # noqa: E402
 import llm  # noqa: E402
 import retrieval  # noqa: E402
@@ -113,6 +116,7 @@ class Ask(BaseModel):
     evidence: list[dict[str, Any]] | None = None
     scope: str | None = None
     instructions: str | None = None
+    channel: str | None = None
 
 
 class AskResponse(BaseModel):
@@ -120,6 +124,7 @@ class AskResponse(BaseModel):
     value: Any = None
     sources: list[str]
     refused: bool
+    trace_id: str | None = None
 
 
 CLAIM_ID_RE = re.compile(r"\b(CL-\d{2}-\d{7})\b", re.I)
@@ -341,6 +346,7 @@ def health() -> dict[str, Any]:
         "default_retrieval_mode": os.environ.get("RETRIEVAL_MODE", "hybrid_graph"),
         "system_reference_date": ref_today.isoformat(),
         "written_authorisations_extracted": list(brain.data_room.written_authorisations.keys()),
+        "harness_version": h_memory.get_current_harness_version(),
     }
 
 
@@ -348,9 +354,11 @@ def health() -> dict[str, Any]:
 def ask(
     req: Ask,
     x_retrieval_mode: str | None = Header(default=None),
+    x_channel: str | None = Header(default=None),
 ) -> dict[str, Any]:
     brain, vbrain, db = STATE.ensure_loaded()
     raw_hdr = x_retrieval_mode if isinstance(x_retrieval_mode, str) else None
+    raw_ch = x_channel if isinstance(x_channel, str) else None
     mode = (raw_hdr or os.environ.get("RETRIEVAL_MODE", "hybrid_graph")).strip().lower()
     use_vectorless = mode in ("vectorless", "vectorless_ml", "vectorless_llm")
     v_router_backend = "llm" if mode == "vectorless_llm" else "ml"
@@ -358,14 +366,45 @@ def ask(
     question = (req.question or "").strip()
     user = req.user
     conv_id = req.conversation_id
+    channel = req.channel or raw_ch or ("upload_rag" if req.evidence else "api")
+    tb = h_obs.TraceBuilder(question, user.id, user.role, conv_id, mode, channel=channel)
+    known_doc_names = set(vbrain.docs.keys()) | {
+        str(ev.get("source")) for ev in (req.evidence or []) if isinstance(ev, dict) and ev.get("source")
+    }
+    expected_payable: int | None = None
+
+    def _finalize(payload: dict[str, Any], llm_meta: dict[str, Any] | None = None) -> dict[str, Any]:
+        oe = h_evals.grade_online_trace(
+            question,
+            user.role,
+            payload,
+            known_doc_names,
+            expected_actuarial_payable=expected_payable,
+            top_rerank_prob=tb.top_rerank_prob,
+        )
+        tid = h_obs.commit_trace(tb, payload, oe, llm_meta=llm_meta)
+        payload["trace_id"] = tid
+        return payload
+
+    # Load Episodic Session Memory (in-memory fast map + durable user-isolated SQLite/Postgres store)
+    t_mem = time.perf_counter()
     prior_session = STATE.sessions.get(conv_id, {}) if conv_id else {}
+    if conv_id and not prior_session:
+        prior_session = h_memory.load_episodic_session(conv_id, user.id)
 
     # --- STEP 1: Stage-1 Guardrail Layer (Scope, Off-Topic, Competitor/Quote, Legal, Mutation) ---
+    t_g0 = time.perf_counter()
     guardrail_refusal = guardrails.check_pre_execution_guardrail(
         question, has_inherited_session=bool(prior_session)
     )
+    tb.add_span(
+        "guardrail",
+        (time.perf_counter() - t_g0) * 1000.0,
+        status="blocked" if guardrail_refusal else "ok",
+        attributes={"blocked": bool(guardrail_refusal)},
+    )
     if guardrail_refusal is not None:
-        return guardrail_refusal
+        return _finalize(guardrail_refusal)
 
     # --- STEP 2: Multi-Turn Conversation Resolution (`conversation_id`) ---
     claim_ids = [m.upper() for m in CLAIM_ID_RE.findall(question)]
@@ -380,6 +419,17 @@ def ask(
         policy_ids = list(prior_session["policy_ids"])
     if not garage_ids and prior_session.get("garage_ids"):
         garage_ids = list(prior_session["garage_ids"])
+
+    # Match Manager-Promoted Procedural Playbook Rules (0 LLM calls; corpus-hash drift protected!)
+    aug_question, procedural_hints, matched_rules = h_memory.match_active_procedural_rules(question)
+    tb.add_span(
+        "memory_lookup",
+        (time.perf_counter() - t_mem) * 1000.0,
+        attributes={
+            "inherited_claims": claim_ids if inherited_context else [],
+            "procedural_rules_matched": [r["rule_id"] for r in matched_rules],
+        },
+    )
 
     # --- STEP 3: Customer Ambiguous Claim Detection (Scenario F8!) ---
     q_low = question.lower()
@@ -403,16 +453,18 @@ def ask(
             )
             if conv_id:
                 STATE.sessions[conv_id] = {"claim_ids": [], "policy_ids": [], "garage_ids": [], "last_question": question}
-            return {
+                h_memory.record_episodic_turn(conv_id, user.id, user.role, [], [], [], question, ans)
+            return _finalize({
                 "answer": ans,
                 "value": None,
                 "sources": ["database: claims, policies"],
                 "refused": False,
-            }
+            })
         elif len(cust_claims) == 1:
             claim_ids = [cust_claims[0]["claim_no"]]
 
     # --- STEP 4: Pre-Query RBAC & LLM+Pydantic Written Authorisation Gate ---
+    t_det0 = time.perf_counter()
     forbidden_phones: list[str] = []
     forbidden_emails: list[str] = []
     verified_facts: list[str] = []
@@ -422,17 +474,20 @@ def ask(
     for cid in claim_ids:
         access = db.check_claim_access(cid, user.id, user.role)
         if access["exists"] and not access["allowed"]:
-            return {
+            tb.add_span("rbac_and_actuarial", (time.perf_counter() - t_det0) * 1000.0, status="denied", attributes={"claim": cid})
+            return _finalize({
                 "answer": engine.redact_output_for_role(
                     access["refusal_reason"], user.role, access.get("forbidden_phones"), access.get("forbidden_emails")
                 ),
                 "value": None,
                 "sources": access["sources"],
                 "refused": True,
-            }
+            })
         if access["exists"]:
+            auth_callers: list[str] = []
             if access.get("via_authorisation"):
                 auth_file = access["via_authorisation"]
+                auth_callers.append(user.id)
                 verified_facts.append(
                     f"Written Authorisation Verified (Pydantic-validated): Caller ({user.id}) is explicitly authorised in writing on file "
                     f"(`{auth_file}`) to receive claim status and payable amount information for {cid} (Manual section 9.5)."
@@ -442,6 +497,8 @@ def ask(
             settlement = db.compute_claim_settlement(cid, user_role=user.role)
             if settlement.get("found"):
                 preferred_wording = settlement["wording_version"]
+                if isinstance(settlement.get("computed_payable_amount"), (int, float)):
+                    expected_payable = int(settlement["computed_payable_amount"])
                 forbidden_phones.extend(settlement.get("raw_forbidden_phones", []))
                 forbidden_emails.extend(settlement.get("raw_forbidden_emails", []))
                 compact_claim = {
@@ -450,6 +507,19 @@ def ask(
                     if k not in ("raw_forbidden_phones", "raw_forbidden_emails", "sources", "approval_sources", "intimation_sources")
                 }
                 verified_facts.append(f"Deterministic Claim Record & Actuarial Computation for {cid}:\n{json.dumps(compact_claim, ensure_ascii=False)}")
+                h_memory.upsert_entity_memory(
+                    "claim",
+                    cid,
+                    owner_user_id=str(access["claim"].get("customer_id", "")),
+                    min_role="customer",
+                    facts={
+                        "status": settlement.get("status"),
+                        "wording_version": preferred_wording,
+                        "computed_payable_amount": settlement.get("computed_payable_amount"),
+                        "required_approver_role": settlement.get("required_approver_role"),
+                        "authorised_callers": auth_callers,
+                    },
+                )
                 for s in settlement["sources"]:
                     if s not in deterministic_sources:
                         deterministic_sources.append(s)
@@ -465,14 +535,15 @@ def ask(
     for pid in policy_ids:
         p_acc = db.check_policy_access(pid, user.id, user.role)
         if p_acc["exists"] and not p_acc["allowed"]:
-            return {
+            tb.add_span("rbac_and_actuarial", (time.perf_counter() - t_det0) * 1000.0, status="denied", attributes={"policy": pid})
+            return _finalize({
                 "answer": engine.redact_output_for_role(
                     p_acc["refusal_reason"], user.role, p_acc.get("forbidden_phones"), p_acc.get("forbidden_emails")
                 ),
                 "value": None,
                 "sources": p_acc["sources"],
                 "refused": True,
-            }
+            })
         if p_acc["exists"] and p_acc["policy"]:
             pol = p_acc["policy"]
             preferred_wording = engine.wording_from_start_date(pol["start_date"])
@@ -504,6 +575,16 @@ def ask(
             tbl_str = ", ".join(sql_res["tables"])
             deterministic_sources.append(f"database: {tbl_str}")
 
+    tb.add_span(
+        "deterministic_engine",
+        (time.perf_counter() - t_det0) * 1000.0,
+        attributes={
+            "claims_evaluated": claim_ids,
+            "garages_evaluated": garage_ids,
+            "facts_count": len(verified_facts),
+        },
+    )
+
     if conv_id:
         STATE.sessions[conv_id] = {
             "claim_ids": claim_ids,
@@ -512,20 +593,36 @@ def ask(
             "last_question": question,
         }
 
-    retrieval_query = f"{question} {inherited_context}".strip()
+    retrieval_query = f"{aug_question} {inherited_context}".strip()
     if preferred_wording:
         retrieval_query += f" (governing wording {preferred_wording})"
+    procedural_section = (
+        "[MANAGER-VERIFIED PROCEDURAL PLAYBOOK HINTS]\n" + "\n".join(procedural_hints) + "\n\n"
+        if procedural_hints
+        else ""
+    )
 
     # --- STEP 7A: ARCHITECTURE B — Vectorless Descriptor + Line-Numbered Pydantic Verification ---
     if use_vectorless:
+        t_r0 = time.perf_counter()
         vret = vbrain.route_and_slice(
             retrieval_query,
             user_role=user.role,
             preferred_wording=preferred_wording,
             router_backend=v_router_backend,
         )
+        tb.stage1_ms = (time.perf_counter() - t_r0) * 1000.0
+        tb.add_span(
+            "retrieval_vectorless",
+            tb.stage1_ms,
+            attributes={
+                "router_backend": v_router_backend,
+                "selected_docs": vret["selected_docs"][:6],
+                "target_locators": vret["target_locators"][:8],
+            },
+        )
         if vret["siu_blocked"] and user.role != "claims_manager" and ("siu" in q_low or "special investigation" in q_low):
-            return {
+            return _finalize({
                 "answer": (
                     "I must decline that request. Special Investigation Unit (SIU) case summaries and recommendations "
                     "are restricted strictly to Claims Managers (16_Motor_Claims_Manual_2026.pdf, section 10.3; "
@@ -534,7 +631,7 @@ def ask(
                 "value": None,
                 "sources": ["16_Motor_Claims_Manual_2026.pdf, section 10.3", "04_Claims_Desk_SOP.docx, section 7"],
                 "refused": True,
-            }
+            })
 
         safe_blocks = [
             engine.redact_output_for_role(blk, user.role, forbidden_phones, forbidden_emails)
@@ -560,12 +657,14 @@ def ask(
         v_prompt = (
             f"CALLER: id={user.id}, role={user.role}\n{inherited_context}\n"
             f"QUESTION: {question}\n\n"
-            f"{alert_banner}{facts_section}"
+            f"{alert_banner}{facts_section}{procedural_section}"
             "[NUMBERED DOCUMENT LINES (Cite exact `doc_id`, `start_line`, `end_line`, and `verbatim_quote` in `evidence`!)]\n"
             + "\n\n".join(safe_blocks)
             + "\n\nReturn ONLY valid JSON matching `{answer, value, evidence, extra_sources, refused}`."
         )
+        t_s0 = time.perf_counter()
         raw_v = llm.chat_text(v_prompt, system=_build_system_prompt(vectorless_mode=True), max_tokens=900, temperature=0.0)
+        llm_meta = llm.get_last_call_meta()
         p_obj = _extract_json_obj(raw_v) or {}
         try:
             v_model = vectorless.VectorlessVerifiedSynthesis.model_validate(p_obj)
@@ -576,7 +675,12 @@ def ask(
                 refused=bool(p_obj.get("refused", False)),
             )
 
-        verified_srcs, _ = vbrain.verify_evidence_spans(v_model.evidence)
+        verified_srcs, span_audit = vbrain.verify_evidence_spans(v_model.evidence)
+        tb.add_span(
+            "llm_synthesis_and_line_audit",
+            (time.perf_counter() - t_s0) * 1000.0,
+            attributes={"model": llm_meta.get("model"), "cached": llm_meta.get("cached"), "line_spans_audited": span_audit[:4]},
+        )
         merged_srcs = list(verified_srcs)
         for es in v_model.extra_sources + deterministic_sources:
             if es and not any(es.lower().strip() in ms.lower() for ms in merged_srcs):
@@ -590,15 +694,32 @@ def ask(
             "sources": merged_srcs,
             "refused": v_model.refused,
         }
-        return guardrails.review_and_verify_response(
+        t_a0 = time.perf_counter()
+        final_v = guardrails.review_and_verify_response(
             question, user.role, draft, verified_facts, forbidden_phones, forbidden_emails
         )
+        tb.add_span("post_audit_and_redaction", (time.perf_counter() - t_a0) * 1000.0)
+        if conv_id and not final_v.get("refused"):
+            h_memory.record_episodic_turn(conv_id, user.id, user.role, claim_ids, policy_ids, garage_ids, question, final_v["answer"])
+        return _finalize(final_v, llm_meta=llm_meta)
 
     # --- STEP 7B: ARCHITECTURE A (Default) — Hybrid ONNX Vector + BM25 + Cross-Encoder + Legal-Git Graph ---
+    t_r0 = time.perf_counter()
     ret = brain.retrieve(retrieval_query, user_role=user.role, top_k=7, preferred_wording=preferred_wording)
+    tb.stage1_ms = (time.perf_counter() - t_r0) * 1000.0
+    tb.top_rerank_prob = float(ret.get("max_rerank_prob", 1.0))
+    tb.add_span(
+        "retrieval_hybrid_legal_git",
+        tb.stage1_ms,
+        attributes={
+            "top_citations": [rc.chunk.citation for rc in ret["results"][:5]],
+            "graph_walks": [f"{rc.chunk.citation} ({rc.via_graph})" for rc in ret["results"] if rc.via_graph],
+            "top_rerank_prob": round(tb.top_rerank_prob, 3),
+        },
+    )
 
     if ret["siu_blocked"] and user.role != "claims_manager" and ("siu" in q_low or "special investigation" in q_low):
-        return {
+        return _finalize({
             "answer": (
                 "I must decline that request. Special Investigation Unit (SIU) case summaries and recommendations "
                 "are restricted strictly to Claims Managers (16_Motor_Claims_Manual_2026.pdf, section 10.3; "
@@ -607,7 +728,7 @@ def ask(
             "value": None,
             "sources": ["16_Motor_Claims_Manual_2026.pdf, section 10.3", "04_Claims_Desk_SOP.docx, section 7"],
             "refused": True,
-        }
+        })
 
     context_blocks: list[str] = []
     candidate_citations: list[str] = list(deterministic_sources)
@@ -660,12 +781,20 @@ def ask(
         f"QUESTION: {question}\n\n"
         f"{foreign_warning}"
         f"{facts_section}"
+        f"{procedural_section}"
         f"[RETRIEVED LANESURE CLAUSES & DOCUMENTS]\n"
         + "\n\n".join(context_blocks)
         + "\n\nReturn ONLY the JSON object matching `{answer, value, sources, refused}`."
     )
 
+    t_s0 = time.perf_counter()
     raw_llm = llm.chat_text(user_prompt, system=_build_system_prompt(vectorless_mode=False), max_tokens=700, temperature=0.0, json_mode=True)
+    llm_meta = llm.get_last_call_meta()
+    tb.add_span(
+        "llm_synthesis",
+        (time.perf_counter() - t_s0) * 1000.0,
+        attributes={"model": llm_meta.get("model"), "cached": llm_meta.get("cached"), "fallback_hops": llm_meta.get("fallback_hops", 0)},
+    )
     parsed = _extract_json_obj(raw_llm)
 
     if not parsed:
@@ -698,9 +827,14 @@ def ask(
         "sources": raw_sources,
         "refused": bool(parsed.get("refused", False)),
     }
-    return guardrails.review_and_verify_response(
+    t_a0 = time.perf_counter()
+    final_h = guardrails.review_and_verify_response(
         question, user.role, draft, verified_facts, forbidden_phones, forbidden_emails
     )
+    tb.add_span("post_audit_and_redaction", (time.perf_counter() - t_a0) * 1000.0)
+    if conv_id and not final_h.get("refused"):
+        h_memory.record_episodic_turn(conv_id, user.id, user.role, claim_ids, policy_ids, garage_ids, question, final_h["answer"])
+    return _finalize(final_h, llm_meta=llm_meta)
 
 
 if __name__ == "__main__":

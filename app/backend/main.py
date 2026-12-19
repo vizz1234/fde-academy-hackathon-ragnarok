@@ -22,6 +22,7 @@ from . import (
     memory,
     rag,
     store,
+    workbench_api,
 )
 from .config import APP_DIR, MAX_BYTES, RAG_URL, TYPES, tesseract_path
 from .extraction import extract
@@ -50,6 +51,7 @@ def _mount_voice():
 
 
 _mount_voice()
+app.include_router(workbench_api.router)
 
 
 def identity(x_user_id: str = Header(default="CU-11738")):
@@ -544,6 +546,7 @@ def _try_database_answer(
 async def ask(
     req: Ask,
     x_retrieval_mode: str | None = Header(default=None),
+    x_channel: str | None = Header(default=None),
 ):
     question = req.question.strip()
     if not question:
@@ -551,6 +554,7 @@ async def ask(
     if (req.user.role == "customer") != req.user.id.startswith("CU-"):
         raise HTTPException(400, "The demo user ID and role do not match.")
     active_mode = (x_retrieval_mode or dashboard.get_active_mode()).strip().lower()
+    req_channel = (x_channel if isinstance(x_channel, str) and x_channel.strip() else "chat_ui")
     # Delegate to our full Dual-Architecture RAG engine ONLY when `RAG_API_URL` is explicitly configured
     # (e.g. `RAG_API_URL=local` or `RAG_API_URL=http://127.0.0.1:8000/api/rag/ask` in Cloud Run / .env),
     # keeping offline excerpt unit tests (`RAG_URL == ""`) 100% deterministic!
@@ -559,7 +563,7 @@ async def ask(
         if target.lower() in ("local", "inprocess", "internal") or "/api/rag/ask" in target:
             try:
                 rag_reply = await rag.answer(
-                    req, [], target_url="local", retrieval_mode=active_mode
+                    req, [], target_url="local", retrieval_mode=active_mode, channel=req_channel
                 )
                 if not rag_reply.refused:
                     await run_in_threadpool(
@@ -640,7 +644,7 @@ async def ask(
         )
     if RAG_URL:
         try:
-            return await rag.answer(req, evidence, retrieval_mode=active_mode)
+            return await rag.answer(req, evidence, retrieval_mode=active_mode, channel="upload_rag")
         except Exception:
             log.exception("RAG service failed; returning available evidence.")
             message = "The AI service is unavailable or returned an invalid answer. These matching excerpts are still available."
@@ -699,6 +703,11 @@ def data_explorer_page():
 @app.get("/dashboard", include_in_schema=False)
 def dashboard_page():
     return page("dashboard.html")
+
+
+@app.get("/workbench", include_in_schema=False)
+def workbench_page():
+    return page("workbench.html")
 
 
 def page(name):

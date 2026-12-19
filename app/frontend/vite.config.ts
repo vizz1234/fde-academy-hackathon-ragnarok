@@ -18,6 +18,7 @@ export default defineConfig({
         documents: "documents.html",
         data: "data.html",
         dashboard: "dashboard.html",
+        workbench: "workbench.html",
       },
     },
   },

@@ -5,6 +5,7 @@ import {
   Files,
   Database,
   BarChart3,
+  Sliders,
   ArrowUpRight,
   CircleHelp,
   ChevronDown,
@@ -42,6 +43,7 @@ export function Layout({
   const documentsUrl = import.meta.env.DEV ? "/documents.html" : "/documents";
   const dataUrl = import.meta.env.DEV ? "/data.html" : "/data";
   const dashboardUrl = import.meta.env.DEV ? "/dashboard.html" : "/dashboard";
+  const workbenchUrl = import.meta.env.DEV ? "/workbench.html" : "/workbench";
   const pageTitle =
     page === "chat"
       ? "Assistant"
@@ -49,7 +51,9 @@ export function Layout({
         ? "My uploads"
         : page === "dashboard"
           ? "Manager dashboard"
-          : "Data explorer";
+          : page === "workbench"
+            ? "Outer-loop workbench"
+            : "Data explorer";
 
   const avatarCode =
     user.role === "customer"
@@ -104,14 +108,24 @@ export function Layout({
             Data explorer
           </a>
           {user.role === "claims_manager" && (
-            <a
-              className={page === "dashboard" ? "active" : ""}
-              href={dashboardUrl}
-              aria-current={page === "dashboard" ? "page" : undefined}
-            >
-              <BarChart3 size={18} />
-              Dashboard
-            </a>
+            <>
+              <a
+                className={page === "dashboard" ? "active" : ""}
+                href={dashboardUrl}
+                aria-current={page === "dashboard" ? "page" : undefined}
+              >
+                <BarChart3 size={18} />
+                Dashboard
+              </a>
+              <a
+                className={page === "workbench" ? "active" : ""}
+                href={workbenchUrl}
+                aria-current={page === "workbench" ? "page" : undefined}
+              >
+                <Sliders size={18} />
+                Workbench
+              </a>
+            </>
           )}
         </nav>
         <div className="sidebar-note">

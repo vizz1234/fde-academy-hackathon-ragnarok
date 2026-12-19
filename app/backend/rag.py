@@ -28,7 +28,10 @@ def _citation_allowed(source: str, exact_allowed: set[str], source_names: set[st
 
 
 def _call_inprocess_rag(
-    req_dict: dict, evidence: list[dict], retrieval_mode: str | None = None
+    req_dict: dict,
+    evidence: list[dict],
+    retrieval_mode: str | None = None,
+    channel: str = "chat_ui",
 ) -> dict:
     app_dir_str = str(APP_DIR)
     if app_dir_str not in sys.path:
@@ -40,6 +43,7 @@ def _call_inprocess_rag(
         user=rag_engine.User(**req_dict["user"]),
         conversation_id=req_dict.get("conversation_id"),
         evidence=evidence,
+        channel="upload_rag" if evidence else channel,
     )
     return rag_engine.ask(ask_obj, retrieval_mode)
 
@@ -49,13 +53,14 @@ async def answer(
     evidence,
     target_url: str | None = None,
     retrieval_mode: str | None = None,
+    channel: str = "chat_ui",
 ):
     effective_url = (target_url if target_url is not None else RAG_URL).strip()
     is_local = effective_url.lower() in ("local", "inprocess", "internal")
 
     if is_local:
         data = await run_in_threadpool(
-            _call_inprocess_rag, req.model_dump(), evidence, retrieval_mode
+            _call_inprocess_rag, req.model_dump(), evidence, retrieval_mode, channel
         )
     else:
         headers = {"Authorization": f"Bearer {RAG_KEY}"} if RAG_KEY else {}

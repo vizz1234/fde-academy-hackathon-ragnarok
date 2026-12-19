@@ -256,7 +256,13 @@ export function Chat({ user }: { user: Identity }) {
                     )}
                     <div>{turn.question}</div>
                   </div>
-                  {turn.reply && <AnswerCard reply={turn.reply} />}
+                  {turn.reply && (
+                    <AnswerCard
+                      reply={turn.reply}
+                      question={turn.question}
+                      user={user}
+                    />
+                  )}
                   {turn.localAnswer && (
                     <div className="local-answer">{turn.localAnswer}</div>
                   )}

@@ -28,6 +28,11 @@ CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".cache")
 os.makedirs(CACHE_DIR, exist_ok=True)
 CACHE_DB = os.path.join(CACHE_DIR, "llm_cache.sqlite3")
 _CACHE_LOCK = threading.Lock()
+_CALL_META = threading.local()
+
+
+def get_last_call_meta() -> dict[str, Any]:
+    return getattr(_CALL_META, "last", {"model": "none", "cached": False, "fallback_hops": 0, "latency_ms": 0.0})
 
 DEFAULT_TEXT_CHAIN = [
     ("https://openrouter.ai/api/v1", "google/gemma-4-26b-a4b-it:free", "OPENROUTER_API_KEY"),
@@ -123,12 +128,21 @@ def chat_text(
     temperature: float = 0.0,
     json_mode: bool = False,
 ) -> str:
+    t0 = time.perf_counter()
     if os.environ.get("LLM_MOCK"):
+        _CALL_META.last = {"model": "mock", "cached": False, "fallback_hops": 0, "latency_ms": 0.1, "prompt_chars": len(prompt)}
         return '{"answer": "MOCK", "value": null}' if json_mode else "MOCK"
 
     key_hash = hashlib.sha256(f"text_v2|{system or ''}|{json_mode}|{prompt}".encode("utf-8")).hexdigest()
     cached = cache_get(key_hash)
     if cached is not None:
+        _CALL_META.last = {
+            "model": "sqlite_cache",
+            "cached": True,
+            "fallback_hops": 0,
+            "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+            "prompt_chars": len(prompt),
+        }
         return cached
 
     messages = []
@@ -137,7 +151,7 @@ def chat_text(
     messages.append({"role": "user", "content": prompt})
 
     errors = []
-    for base_url, model, key_env in _parse_chain_env():
+    for hop_idx, (base_url, model, key_env) in enumerate(_parse_chain_env()):
         api_key = os.environ.get(key_env, "")
         if key_env != "NONE" and not api_key:
             continue
@@ -157,6 +171,13 @@ def chat_text(
             out = _post_chat(base_url, api_key, payload, timeout=22)
             if out:
                 cache_put(key_hash, "text", model, out)
+                _CALL_META.last = {
+                    "model": model,
+                    "cached": False,
+                    "fallback_hops": hop_idx,
+                    "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+                    "prompt_chars": len(prompt),
+                }
                 return out
             errors.append(f"{model}: empty")
         except urllib.error.HTTPError as e:

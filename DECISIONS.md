@@ -59,3 +59,18 @@
 - **Chosen because:** Combines `<1 ms` deterministic SOP Section 8/10 refusals with an LLM `ScopeGuardrailRuling` fallback for novel off-topic queries (scoring **38/38** including `G13` recipe & `G14` competitor-quote refusals without false-refusing valid `not_found` policy queries `A4`/`F4`), while extracting rich verified authorisation metadata (`policyholder`, `authorised_person`, `relationship`, `scope`, `is_signed`).
 - **Trade-off:** One cached LLM call during first-time ingestion of a new scanned authorisation letter (with automatic regex fallback if offline).
 - **Revisit when:** Multi-tenant authentication tokens supply cryptographically signed delegation claims directly from an IAM provider.
+
+
+## Decision 7: Native OpenTelemetry-Compatible 4-Pillar Outer-Loop Workbench Harness (`app/harness/*` & `/workbench`) Over External SaaS (`Mem0` / `LangSmith`)
+- **Context:** Production AI deployments need closed-loop **Memory, Observability & Monitoring, Evals, and a Feedback-to-Improvement Loop**—without slowing down the hot serving path (`POST /ask`), violating strict insurance RBAC/Aadhaar boundaries, burning extra `:free` LLM RPM quota, or locking observability behind an external SaaS login judges cannot inspect.
+- **Options:**
+  1. *External `mem0ai` + `LangSmith Cloud` SDKs on the hot path.*
+  2. *Ad-hoc offline eval scripts only (`tools/score.py`), with no runtime tracing, memory tiers, or feedback loop.*
+  3. *Native Outer-Loop Workbench Harness (`app/harness/` + `/workbench` React UI + CLI) using dual SQLite/Neon Postgres persistence and optional standard OTLP webhook export (`OTEL_EXPORTER_OTLP_ENDPOINT`).*
+- **Chosen because:** `Mem0` triggers extra background LLM calls per turn and stores fuzzy vector memories that risk cross-customer RBAC or unmasked Aadhaar leaks, while SaaS-only tracing cannot drive an in-app promotion gate. Option 3 keeps the inner loop at **<= 1 LLM call (0 ms blocking)** while closing all 4 outer-loop pillars in one pane of glass:
+  1. **3-Tier RBAC & Corpus-Hash-Protected Memory (`memory.py`):** Episodic Session + owner-isolated Claim/Entity Memory + Manager-promoted Procedural Playbook Rules with pre-storage PII/injection scrubbing and automatic stale-memory invalidation whenever `data/documents/` changes.
+  2. **OTel Multi-Span Observability (`observability.py`):** Records per-stage waterfalls (`guardrail -> memory -> actuarial -> retrieval -> synthesis -> redaction`), FinOps token/cache/fallback metrics, and `not_found` knowledge-gap drift alerts across `chat_ui`, `voice`, `upload_rag`, and `api`.
+  3. **Two-Mode Evals (`evals.py`):** Reference-free online invariant graders on every live call + offline suite runner (`smoke_fast`, `custom_16`, `official_53`, `feedback_regression`) with automatic Root-Cause Attribution (`RETRIEVAL_MISS` vs. `HIERARCHY_MISS` vs. `SYNTHESIS_VALUE_DRIFT`).
+  4. **Eval-Gated Feedback -> Improvement Loop (`feedback_loop.py`):** Any caller can flag `👍/👎`, while **only a Claims Manager (`ST-031`)** can compile a Procedural Playbook patch + permanent regression test, verify **100% pass on the Eval Gate**, promote `Harness v1 -> v2`, or roll back in 1 click.
+- **Trade-off:** Adds ~700 lines of modular Python (`app/harness/`) and a dedicated `/workbench` React tab rather than outsourcing UI to a hosted SaaS vendor.
+- **Revisit when:** Streaming millions of daily spans across a multi-service Kubernetes mesh, where setting `OTEL_EXPORTER_OTLP_ENDPOINT` forwards our OTel envelopes directly to Grafana Tempo, Arize Phoenix, or Langfuse.

@@ -126,7 +126,7 @@ async def ask_proxy(payload: dict):
     url = os.environ.get("ASK_URL", DEFAULT_ASK_URL)
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=8.0)) as client:
-            r = await client.post(url, json=body)
+            r = await client.post(url, json=body, headers={"X-Channel": "voice"})
         r.raise_for_status()
         data = r.json()
         if not isinstance(data, dict):

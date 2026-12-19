@@ -16,6 +16,7 @@ export type Reply = {
   refused: boolean;
   mode: string;
   evidence: Evidence[];
+  trace_id?: string | null;
 };
 export type DocumentRecord = {
   id: string;
@@ -138,6 +139,154 @@ export type DashboardSummary = {
     conversations_count: number;
   };
   architectures: ArchitectureSpec[];
+};
+
+export type HarnessSpan = {
+  span_id: string;
+  trace_id: string;
+  name: string;
+  duration_ms: number;
+  status: string;
+  attributes: Record<string, unknown>;
+};
+
+export type HarnessTrace = {
+  trace_id: string;
+  created_at: number;
+  channel: string;
+  user_id: string;
+  user_role: string;
+  conversation_id?: string | null;
+  retrieval_mode: string;
+  harness_version: number;
+  question: string;
+  answer: string;
+  value: string | number | null;
+  sources: string[];
+  refused: boolean;
+  total_ms: number;
+  stage1_ms: number;
+  llm_model: string;
+  llm_cached: boolean;
+  fallback_hops: number;
+  est_tokens: number;
+  spans: HarnessSpan[];
+  online_eval: {
+    all_passed?: boolean;
+    checks?: Record<string, boolean>;
+    top_rerank_prob?: number;
+  };
+  needs_review: boolean;
+};
+
+export type WorkbenchOverview = {
+  active_retrieval_mode: RetrievalMode;
+  observability: {
+    total_traces: number;
+    p50_ms: number;
+    p95_ms: number;
+    stage1_p50_ms: number;
+    zero_llm_pct: number;
+    cache_hit_pct: number;
+    total_est_tokens: number;
+    fallback_rate_pct: number;
+    refusal_count: number;
+    not_found_count: number;
+    invariant_pass_pct: number;
+    needs_review_count: number;
+    by_channel: Record<string, number>;
+    by_mode: Record<string, number>;
+    drift_alerts: { severity: string; code: string; message: string }[];
+  };
+  traces: HarnessTrace[];
+  memory: {
+    current_harness_version: number;
+    current_corpus_fingerprint: string;
+    stale_rules_detected: number;
+    episodic_sessions: {
+      conversation_id: string;
+      user_id: string;
+      user_role: string;
+      claim_ids: string[];
+      policy_ids: string[];
+      garage_ids: string[];
+      last_question: string;
+      turn_count: number;
+      updated_at: number;
+    }[];
+    entity_memories: {
+      entity_type: string;
+      entity_id: string;
+      owner_user_id: string;
+      min_role: string;
+      facts: Record<string, unknown>;
+      updated_at: number;
+    }[];
+    procedural_rules: {
+      rule_id: string;
+      version_added: number;
+      rule_kind: string;
+      trigger_pattern: string;
+      expansion_or_hint: string;
+      pinned_sources: string[];
+      corpus_fingerprint: string;
+      status: string;
+      created_by: string;
+      created_at: number;
+    }[];
+    versions: {
+      version: number;
+      created_at: number;
+      promoted_by: string;
+      summary: string;
+      active_rules: string[];
+      gate_score: string;
+      is_current: boolean;
+    }[];
+  };
+  eval_runs: {
+    run_id: string;
+    created_at: number;
+    suite_name: string;
+    retrieval_mode: string;
+    harness_version: number;
+    points_earned: number;
+    points_total: number;
+    scenarios_passed: number;
+    scenarios_total: number;
+    median_ms: number;
+    root_causes: Record<string, number>;
+    details: {
+      failures?: {
+        scenario: string;
+        title: string;
+        reason: string;
+        root_cause: string;
+      }[];
+    };
+  }[];
+  feedback: {
+    feedback_id: string;
+    trace_id?: string | null;
+    created_at: number;
+    submitted_by: string;
+    submitted_role: string;
+    rating: string;
+    failure_tag: string;
+    question: string;
+    original_value: string | number | null;
+    expected_value: string | number | null;
+    expected_source?: string | null;
+    manager_note: string;
+    status: string;
+    proposed_patch?: {
+      rule_id: string;
+      rule_kind: string;
+      trigger_pattern: string;
+      expansion_or_hint: string;
+      pinned_sources: string[];
+    } | null;
+  }[];
 };
 export const identities: Identity[] = [
   { id: "CU-11738", role: "customer", label: "Customer · CU-11738" },
