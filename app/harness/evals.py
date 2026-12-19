@@ -244,6 +244,7 @@ def run_eval_suite(
         }
 
     rag_svc.STATE.sessions.clear()
+    rag_svc.STATE.answer_memo.clear()
     answers = []
     latencies = []
     resp_by_id: dict[str, dict[str, Any]] = {}
