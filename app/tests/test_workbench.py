@@ -91,9 +91,10 @@ class WorkbenchHarnessTests(unittest.TestCase):
         )
 
     def test_trace_recording_feedback_promotion_and_rollback(self) -> None:
-        import app as rag_svc
         from harness import evals as h_evals
         from unittest.mock import patch
+
+        rag_svc = h_evals._load_rag_app_module()
 
         # 1. Invoke inner-loop ask() on a deterministic guardrail refusal -> records OTel spans + trace_id in <5ms
         resp = rag_svc.ask(

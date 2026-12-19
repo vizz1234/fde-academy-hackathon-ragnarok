@@ -203,13 +203,28 @@ def load_suite_items(suite_name: str) -> tuple[list[dict[str, Any]], list[dict[s
     return qs, ks
 
 
+def _load_rag_app_module():
+    import importlib.util
+
+    if "lanesure_rag_app" in sys.modules:
+        return sys.modules["lanesure_rag_app"]
+    if "app" in sys.modules and hasattr(sys.modules["app"], "ask"):
+        return sys.modules["app"]
+    spec = importlib.util.spec_from_file_location("lanesure_rag_app", APP_DIR / "app.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["lanesure_rag_app"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def run_eval_suite(
     suite_name: str = "smoke_fast",
     retrieval_mode: str = "hybrid_graph",
     persist: bool = True,
 ) -> dict[str, Any]:
     """Execute an offline evaluation suite against `app.ask()` and classify root causes."""
-    import app as rag_svc
+    rag_svc = _load_rag_app_module()
     import score as scorer
 
     questions, keys = load_suite_items(suite_name)

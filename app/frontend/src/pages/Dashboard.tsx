@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import {
   AlertTriangle,
+  ArrowUpRight,
   CheckCircle2,
   Cpu,
   Lock,
   RefreshCw,
   ShieldAlert,
+  Sliders,
   TrendingDown,
   Wallet,
 } from "lucide-react";
@@ -32,7 +34,8 @@ export function Dashboard({ user }: { user: Identity }) {
   const [error, setError] = useState("");
   const [monthlyQueries, setMonthlyQueries] = useState(25000);
   const [corpusScale, setCorpusScale] =
-    useState<(typeof CORPUS_SCALE_OPTIONS)[number]>("500");
+    useState<(typeof CORPUS_SCALE_OPTIONS)[number]>("100");
+  const workbenchUrl = import.meta.env.DEV ? "/workbench.html" : "/workbench";
 
   const headers = { "X-User-ID": user.id, "X-User-Role": user.role };
   const isManager = user.role === "claims_manager";
@@ -108,6 +111,14 @@ export function Dashboard({ user }: { user: Identity }) {
   );
   const scaleNum = Number(corpusScale);
   const recommendedArch = scaleNum <= 250 ? "vectorless_ml" : "hybrid_graph";
+  const recommendationReason =
+    scaleNum <= 100
+      ? "At LaneSure's current ~104-doc corpus, vectorless_ml eliminates chunking & vector-DB upkeep with 1 LLM call, sub-second local ML routing (~35 ms on GPU), and mathematical L0001..LNNNN line-span provenance (hybrid_graph is equally 110/110 if fastest CPU Stage-1 latency is preferred)."
+      : scaleNum <= 500
+        ? "Crossover zone: O(N) descriptor scoring in vectorless_ml climbs to 4.1 s on CPU (needs GPU batching), whereas hybrid_graph stays flat at 243 ms via O(log N) indexing + Top-25 reranking."
+        : scaleNum <= 2000
+          ? "Linear O(N) wall: vectorless_ml takes 17.8 s on CPU and vectorless_llm burns ~90,000 prompt tokens/query. hybrid_graph stays flat at 257 ms."
+          : "Enterprise scale (10,000+ docs): vectorless_ml hits 97.7 s (337x slower) and vectorless_llm overflows context (~450k tokens/query). hybrid_graph remains flat at 290 ms.";
 
   return (
     <div className="dashboard-page">
@@ -136,7 +147,7 @@ export function Dashboard({ user }: { user: Identity }) {
                 : "Fallback · Local SQLite"}
             </span>
           )}
-          <button
+            <button
             className="secondary"
             disabled={loading}
             onClick={() => void load()}
@@ -144,6 +155,11 @@ export function Dashboard({ user }: { user: Identity }) {
             <RefreshCw size={16} />
             <span>Refresh</span>
           </button>
+          <a className="fb-submit" href={workbenchUrl} style={{ textDecoration: "none" }}>
+            <Sliders size={15} />
+            <span>Traces & Harness Workbench</span>
+            <ArrowUpRight size={14} />
+          </a>
         </div>
       </div>
 
@@ -305,13 +321,17 @@ export function Dashboard({ user }: { user: Identity }) {
                 </div>
 
                 <div className="sim-recommendation">
-                  <small>Recommended at N = {scaleNum.toLocaleString()}</small>
+                  <small>
+                    Recommended at N = {scaleNum.toLocaleString()} docs
+                    {scaleNum === 100 ? " (LaneSure today: 104 docs)" : ""}
+                  </small>
                   <strong>{recommendedArch}</strong>
-                  <span>
-                    System-1 deterministic engine handles ~35% of queries (
-                    {Math.round(monthlyQueries * 0.35).toLocaleString()}/mo)
-                    with 0 LLM calls.
-                  </span>
+                  <span>{recommendationReason}</span>
+                  <small style={{ display: "block", marginTop: "4px", opacity: 0.85 }}>
+                    Pre-retrieval guardrails, RBAC & ambiguity gates short-circuit ~12% of queries (
+                    {Math.round(monthlyQueries * 0.12).toLocaleString()}/mo) in &lt;5 ms with 0 LLM calls across all modes; the remaining ~88% (
+                    {Math.round(monthlyQueries * 0.88).toLocaleString()}/mo) hit the selected RAG architecture below.
+                  </small>
                 </div>
               </div>
 
