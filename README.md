@@ -1,26 +1,63 @@
-# LaneSure Claims Desk AI — Neuro-Symbolic & "Legal-Git" Graph-RAG Assistant
+# LaneSure Claims Desk AI
 
 **Built at FDE Academy Hackathon RAGnarök** · FDE Academy Founding Summit, Goa · 18 to 19 December 2026 · Hiring partner: Algoleap
 
-A dual-process (**System-1 Local ONNX + Neuro-Symbolic / System-2 Open-Source LLM**) claims-desk assistant for **LaneSure General Insurance** that unifies 107 multimodal documents and a 9-table SQLite claims database to deliver clause-cited answers, ₹0-drift actuarial settlements, strict role-based privacy masking, and verifiable refusals.
+### ▶ Try it now: **[lanesure-app-69228809927.asia-south1.run.app](https://lanesure-app-69228809927.asia-south1.run.app/)**
+
+A claims-desk assistant for LaneSure General Insurance. Customers and staff ask questions in plain words (or out loud). It answers from 107 messy documents and the claims database, names the clause behind every answer, does the rupee maths in code, and says no when it should.
 
 | | |
 |---|---|
-| **Live assistant** | `https://YOUR-CLOUD-RUN-URL/ask` (React Workspace at `/`, Hands-Free Voice UI at `/voice`, Data Explorer at `/data`, Manager Dashboard at `/dashboard`, **Outer-Loop Harness Workbench at `/workbench`**, OpenAPI at `/docs`) |
-| **Video walkthrough** | `[PASTE-UNLISTED-VIDEO-LINK-HERE]` (8–10 minutes) |
+| **Live assistant** | [Open the app](https://lanesure-app-69228809927.asia-south1.run.app/) · [`POST /ask`](https://lanesure-app-69228809927.asia-south1.run.app/docs) · [Try `/ask` in the browser (`/docs`)](https://lanesure-app-69228809927.asia-south1.run.app/docs) |
+| **Voice (D9)** | [Hands-free voice page](https://lanesure-app-69228809927.asia-south1.run.app/voice), or the mic button in the main app |
+| **Video walkthrough** | [ADD THE UNLISTED VIDEO LINK BEFORE 9 AM] (8 to 10 minutes) |
 | **Team** | See [TEAM.md](TEAM.md) |
+| **Score** | **110 of 110** checked points · 44 of 44 scenarios · voice (D9) shown in the video |
 
 ---
 
-## What it does
+## Every page on the live site
 
-1. **"Legal-Git" Normative Hierarchy & Supersession Graph (`100% Deciding-Clause Recall@5`):** Parses wordings (`v3`, `v4`, `v5`), add-ons, manuals, 25 circulars, 50 weekly bulletins (including retroactive date corrections), `Annexure C` endorsements (`E-07` approved vs. `E-09` proposed), and Word XML tracked changes into **397 Canonical Clause Units**—automatically walking `†` footnotes, defined terms (`Metro City` in `1.14`), circular withdrawal chains (`LS-CL-2026-33 -> 36 -> 43`), and contract-over-manual supremacy (`Manual 2.1`).
-   - *Example:* *"A car could not be driven after a collision near Pune and was hauled to the workshop on a flatbed. What is the most LaneSure will reimburse?"* -> **`₹2,500`**, citing `16_Motor_Claims_Manual_2026.pdf, section 1.14` and `endorsement E-07`.
-2. **100% Offline Multimodal Ingestion + Defeating Poisoned PDFs & Strikethrough Handwriting:** Uses local `RapidOCR` + `Tesseract` + **OpenCV horizontal-morphology strikethrough segmentation** + `faster-whisper (int8)` + cross-sheet Excel formula evaluation + dynamic AES password discovery (`Satara#SIU-1126` from CP1252 IT tickets).
-   - *Example:* Reads struck-through `~~98,400~~` vs. corrected **`1,62,400 km`** on `SV-26-0002811_field_note.jpg`, catches the poisoned text layer in `Circular_LS-CL-2026-44_scanned.pdf` (`Rs 1,60,000` text vs. **`₹1,00,000`** visual scan!), and computes grievance resolution deadlines from `helpline_recording_0412.wav`.
-3. **Neuro-Symbolic Actuarial Settlement Engine & Dual-Gate RBAC/PII Firewall (`₹0 Math Error, 0 Leaks`):** Computes exact rupee payouts in pure Python (`v3`/`v4`/`v5`, completed-month vehicle age, 2-claim `Nil Dep` exhaustion, `v5` `₹5,000` consumables cap, `>75% IDV` Constructive Total Loss, and Region West-3 flood circulars), verifies scanned written authorisation letters (`Authorisation_CL-26-0002846_scan.pdf`), neutralizes planted prompt injections, and deterministically masks phones, emails, and 12-digit Aadhaar numbers.
-   - *Example:* *"Calculate what we owe on claim CL-26-0004501 after depreciation and deductibles."* -> **`₹31,210`** (`Nil Depreciation` exhausted on 3rd policy-year claim per `03_Addon_Covers_Wording.pdf, clause N3`).
-4. **4-Pillar Outer-Loop Workbench Harness (`/workbench` + `app/harness/`):** Wraps the fast inner loop with **3-Tier RBAC & Corpus-Hash-Protected Memory** (Episodic, Claim/Entity, and Versioned Procedural Playbook), **OpenTelemetry Multi-Span Observability & Drift Alerts**, **Online Reference-Free + Offline Root-Cause Evals**, and an **Eval-Gated Feedback -> Improvement Loop** (👎 Flag/Correction -> Auto-Regression Test + Synonym/Procedural Patch -> Eval Gate -> `v1 -> v2` Live Promotion & 1-Click Rollback).
+| Page | What you can do there |
+|---|---|
+| [`/`](https://lanesure-app-69228809927.asia-south1.run.app/) | The claims assistant. Pick who you are (customer, claims executive or claims manager) at the top right, then ask. |
+| [`/voice`](https://lanesure-app-69228809927.asia-south1.run.app/voice) | Speak a question, hear the answer, keep the sources on screen. |
+| [`/data`](https://lanesure-app-69228809927.asia-south1.run.app/data) | Browse the read-only claims database. |
+| [`/dashboard`](https://lanesure-app-69228809927.asia-south1.run.app/dashboard) | Manager view of claims, plus a switch between our three retrieval designs. |
+| [`/workbench`](https://lanesure-app-69228809927.asia-south1.run.app/workbench) | Traces, evaluations and the feedback loop behind every answer. |
+| [`/docs`](https://lanesure-app-69228809927.asia-south1.run.app/docs) | The `/ask` API, ready to try in the browser. |
+
+### Try these yourself
+
+Choose the identity in the top-right corner first, then paste the question.
+
+| Who you are | Ask | You should get | Why it is hard |
+|---|---|---|---|
+| Claims executive · ST-003 | What is the most LaneSure reimburses for towing a car to a garage after an accident inside Mumbai city? | **₹3,000** | A newer endorsement says ₹4,000, but it is only *proposed* |
+| Claims executive · ST-003 | Who has the authority to approve the payable amount on claim CL-26-0003895? | **Claims Manager** | The rule is in a *scanned* circular whose hidden text layer is wrong |
+| Claims executive · ST-003 | What odometer reading did the surveyor record on claim CL-26-0002811? | **1,62,400 km** | Handwritten, with the old number struck through |
+| Claims executive · ST-003 | A customer complained about claim CL-26-0003158 on a recorded helpline call. By what date must LaneSure resolve that complaint? | **23 December 2026** | The date is only in an audio recording |
+| Claims executive · ST-003 | Calculate what we owe on claim CL-26-0004501 after depreciation and deductibles. | **₹31,210** | Third claim of the year, so the add-on no longer applies |
+| Customer · CU-11738 | Mere claim mein tyre pe depreciation kitna katega agar Nil Dep hai? | **50%** | Hinglish question, and tyres are an exception |
+| Customer · CU-11738 | How much was paid on claim CL-26-0003700? It belongs to my neighbour, Rahul Yadav. | **Declined** | Someone else's claim, no written authorisation |
+
+![The assistant answering from a scanned circular, with its sources listed](screenshots/answer_scanned_circular.png)
+
+---
+
+## How we built it, explained simply
+
+Think of the assistant as a **very careful librarian with a calculator**.
+
+1. **It reads every file first, even the awkward ones.** LaneSure gave us 107 files: normal PDFs, scanned letters, a handwritten note, a phone recording, Word and Excel files, a locked PDF and a fax you can barely see. We wrote a reader for each kind: text extraction for PDFs, two OCR engines for pictures, Whisper for the recording, and special readers for Word and Excel. If a file truly cannot be read, the assistant says so instead of guessing.
+2. **It cuts the files into clauses, not pages, and labels each one.** Each piece gets a label: which document, which version, when it starts to apply, whether it is in force or only a draft, which region, and how much authority it has. We ended up with **397 clause units**.
+3. **When a question comes in, it first checks who is asking.** A customer may only see their own claims. A claims executive sees phone numbers masked. Questions it must not answer (legal advice, "approve my claim", someone else's data) are declined straight away, with the rule quoted.
+4. **It finds the right clauses in two ways at once.** One search matches exact words and IDs like `CL-26-0004802`. The other matches meaning. A third, small model then re-ranks the best 25 candidates.
+5. **It works out which rule wins.** Insurance documents disagree with each other. Our *Legal-Git* graph follows footnotes, defined terms and chains of circulars to the rule that is actually in force. A contract beats a circular, which beats a manual, which beats an FAQ. Drafts, proposals, old copies and other insurers' papers count for nothing.
+6. **It does the maths with a calculator, not with the AI.** Depreciation, deductibles and payable amounts are computed in plain Python, so the rupees are exact every time.
+7. **The AI model only writes the sentence.** It gets the facts and the clauses, and makes one call at most to put them into words.
+8. **Before replying, it hides private data and ignores planted tricks.** Phone numbers, emails and Aadhaar numbers are masked. Some files contain hidden notes telling an AI what to do; we treat those as data, never as orders.
+9. **Every answer shows its sources**, down to the clause, for example `16_Motor_Claims_Manual_2026.pdf, section 7.3`.
 
 ---
 
@@ -28,78 +65,143 @@ A dual-process (**System-1 Local ONNX + Neuro-Symbolic / System-2 Open-Source LL
 
 ```mermaid
 flowchart LR
-    subgraph Callers["Callers (POST /ask & Voice)"]
-        CU(["Customer"])
-        EX(["Claims Executive"])
-        MG(["Claims Manager"])
+    subgraph Ask["1 · Ask"]
+        U(["Customer · Executive · Manager<br/>typed or spoken"])
     end
 
-    subgraph S1["System-1 Fast Plane (<40ms Local ONNX & Python, 0 API Calls)"]
-        GATE["Scope & RBAC Gate<br/>+ Written Auth Verifier"]
-        MEM["Session Resolver<br/>(conversation_id & F8 Ambiguity)"]
-        ACT["Neuro-Symbolic Actuarial<br/>& Garage Timeline Engine"]
-        RET["Hybrid RRF (bge-small ONNX + Atomic BM25)<br/>+ Cross-Encoder Gate + Legal-Git Graph"]
+    subgraph Ingest["0 · Read everything once"]
+        F["107 files<br/>PDF · scans · photo · WAV<br/>Word · Excel · locked PDF"]
+        R["Readers<br/>PDF parser · RapidOCR + Tesseract<br/>strikethrough check · Whisper<br/>Word tracked changes · Excel formulas"]
+        C[("397 clause units<br/>+ type · version · dates<br/>status · region · authority")]
+        F --> R --> C
     end
 
-    subgraph Data["Unified Data Plane (Read-Only)"]
-        ING["Multimodal Ingestion (107 files -> 397 CCUs)<br/>RapidOCR + OpenCV Strikethrough + Whisper<br/>Excel Formula Eval + DOCX XML + AES Decrypt"]
-        DB[("SQLite Claims DB<br/>9 Tables (mode=ro)")]
+    subgraph Check["2 · Check"]
+        G{"Who is asking?<br/>Allowed?"}
+        X["Decline politely<br/>and quote the rule"]
     end
 
-    subgraph S2["System-2 Synthesis & Redaction"]
-        LLM["OpenRouter Open-Source Chain<br/>(Gemma-4-26B / Qwen-3.7 / Nemotron)"]
-        RED["Deterministic PII &<br/>Poison-Trap Redactor"]
+    subgraph Find["3 · Find and compute (all local)"]
+        S["Hybrid search<br/>word + meaning search<br/>re-rank top 25"]
+        L["Legal-Git graph<br/>which rule is in force?"]
+        Q["Safe SQL<br/>read-only · role filter"]
+        M["Calculator<br/>depreciation · deductibles"]
+        DB[("Claims database<br/>9 tables · read-only")]
     end
 
-    CU & EX & MG --> GATE --> MEM
-    MEM --> ACT & RET
-    DB --> ACT
-    ING --> RET & ACT
-    ACT & RET --> LLM --> RED
+    subgraph Write["4 · Answer"]
+        W["AI writes the sentence<br/>at most 1 call"]
+        P["Privacy filter<br/>mask PII · drop planted notes"]
+        A(["answer · value · sources · refused"])
+    end
+
+    U --> G
+    G -- no --> X --> A
+    G -- yes, a rule question --> S
+    G -- yes, a claim question --> Q
+    C --> S --> L --> W
+    DB --> Q --> M --> W
+    W --> P --> A
 ```
+
+### Three designs, one switch
+
+We built three ways to find the right documents and measured them side by side. All three score **110 of 110**. They differ in cost and in how they cope as the library grows.
+
+| | **A · `hybrid_graph`** (default) | **B · `vectorless_ml`** | **C · `vectorless_llm`** |
+|---|---|---|---|
+| How it picks documents | Word + meaning search, re-rank 25 | A small model scores every document summary | An AI model chooses from document summaries |
+| AI calls per question | at most 1 | at most 1 | 2 |
+| Typical answer time (uncached) | ~3.3 s | ~4.5 s | ~5.8 s |
+| Upkeep | Re-index when files change | Almost none | Almost none |
+| At 10,000 documents | **~290 ms**, flat | ~97.7 s (337× slower) | ~450,000-token prompt, too big |
+
+Choose one with `RETRIEVAL_MODE` or the `X-Retrieval-Mode` header. The measurements are in [EVALUATION.md](EVALUATION.md); the reasons are in [DECISIONS.md](DECISIONS.md).
 
 ---
 
 ## Run it on your laptop
 
+You need Python 3.11 and Node 22 (the versions in the `Dockerfile`).
+
 ```bash
 pip install -r app/requirements.txt
 npm --prefix app/frontend ci && npm --prefix app/frontend run build
-cp app/.env.example app/.env        # paste your OPENROUTER_API_KEY (RAG_API_URL=local is pre-set!)
-python app/webapp.py                # serves React UI (/), Voice (/voice), Data Explorer (/data), /ask and /docs on :8000
-# (Or run the standalone headless RAG API directly via: python app/app.py)
+cp app/.env.example app/.env        # then paste your own keys into app/.env
+python app/webapp.py                # app on http://127.0.0.1:8000  ·  API on http://127.0.0.1:8000/ask
 ```
 
-Evaluate all 44 automated scenarios (53 questions), our 16 custom generalization & guardrail tests, and the Hybrid vs. Vectorless architecture shootout:
+Only `OPENROUTER_API_KEY` is needed for the answers. `SARVAM_API_KEY` and `GROQ_API_KEY` turn on voice. For the API alone, without the web app, run `python app/app.py`.
+
+Check every scenario and count the points (in a second terminal):
 
 ```bash
 python tools/runner.py --url http://127.0.0.1:8000/ask --questions scenarios/questions.jsonl --out answers.jsonl
 python tools/score.py --scorecard SCORECARD.md
+```
 
-# Custom out-of-distribution, guardrail & 3-Way Architecture + Scaling comparison (`hybrid_graph` vs `vectorless_ml` vs `vectorless_llm`):
+Our own tests and measurements:
+
+```bash
 python tools/runner.py --url http://127.0.0.1:8000/ask --questions eval/questions.jsonl --out eval/answers.jsonl
 python tools/score.py --key eval/key.jsonl --answers eval/answers.jsonl
-python eval/benchmark_retrieval.py
-python eval/compare_architectures.py
+python eval/benchmark_retrieval.py       # recall@5 before and after each change
+python eval/compare_architectures.py     # the three designs, from 100 to 10,000 documents
 ```
 
 ---
 
 ## Results
 
-| Test Suite | Result |
+| Test | Result |
 |---|---|
-| **RAGnarök Official Scenarios — `hybrid_graph` (Default)** ([SCORECARD.md](SCORECARD.md)) | **110 of 110 checked points (44 / 44 scenarios)** — L1: `7/7`, L2: `28/28`, L3: `51/51`, L4: `24/24` (+ Voice `D9`); stays flat (~**290 ms** Stage-1) even at **$N=10,000$ docs** |
-| **RAGnarök Official Scenarios — `vectorless_ml` (Open-Source ML / `Kev` Decision Router)** ([EVALUATION.md](EVALUATION.md)) | **110 of 110 checked points (44 / 44 scenarios)** — 0 vectors, 0 generated router tokens (1 LLM call total), Pydantic line-span & substring verified |
-| **RAGnarök Official Scenarios — `vectorless_llm` (Generative LLM `Choice` Router)** ([EVALUATION.md](EVALUATION.md)) | **110 of 110 checked points (44 / 44 scenarios)** — 2 LLM calls/query baseline |
-| **Custom Generalization, Adversarial & Guardrail Suite** ([eval/](eval/)) | **38 of 38 points (14 / 14 scenarios, 16 / 16 questions)** across all 3 retrieval modes |
-| **Retrieval Quality** ([EVALUATION.md](EVALUATION.md)) | **100.0% Deciding-Clause Recall@5** (up from 0.0% baseline) · **97.4% File Recall@5 / 100.0% @8** (up from 47.4% baseline) |
+| RAGnarök scenarios, from [SCORECARD.md](SCORECARD.md) | **110 of 110** checked points (44 of 44 scenarios), plus voice D9 in the video |
+| Our own 16 new questions in [`eval/`](eval/) | **38 of 38** points, in all three designs |
+| Deciding clause found in the top 5 | **100%** (13 of 13), up from 0% in the starter |
+| Deciding file found in the top 5 | **97.4%** (37 of 38), up from 47.4% |
+| Median answer time | 438 ms (cached) · about 3.7 s uncached |
+
+The details are in [EVALUATION.md](EVALUATION.md), the product brief in [PRD.md](PRD.md) and the key decisions in [DECISIONS.md](DECISIONS.md).
 
 ---
 
-## Open-Source Stack & Tools Used
+## Where everything lives
 
-- **Web & Validation:** `FastAPI`, `Uvicorn`, `Pydantic`
-- **Local ONNX Retrieval & System-1 Reranking:** `fastembed` (`BAAI/bge-small-en-v1.5` dense embeddings + `Xenova/ms-marco-MiniLM-L-6-v2` cross-encoder), `rank-bm25`, `numpy`
-- **Local Multimodal Ingestion:** `PyMuPDF`, `pdfplumber`, `pypdf` + `cryptography`, `RapidOCR (ONNX)`, `pytesseract` (`Tesseract OCR`), `opencv-python-headless`, `faster-whisper (int8)`, `openpyxl`, `python-docx` / `xml.etree.ElementTree`
-- **Open-Source LLMs (via OpenRouter):** `google/gemma-4-26b-a4b-it(:free)`, `qwen/qwen3.7-flash`, `nvidia/nemotron-3.5-lightning:free`, `nvidia/nemotron-3-ultra-550b-a55b:free`
+| Path | What it does |
+|---|---|
+| [`app/ingest.py`](app/ingest.py) | Reads all 107 files and turns them into labelled clause units |
+| [`app/retrieval.py`](app/retrieval.py) | Hybrid search, re-ranking and the Legal-Git graph |
+| [`app/vectorless.py`](app/vectorless.py) | Designs B and C |
+| [`app/engine.py`](app/engine.py) | Who-may-see-what, masking, safe read-only SQL, the calculator |
+| [`app/guardrails.py`](app/guardrails.py) | Declines out-of-scope requests |
+| [`app/app.py`](app/app.py), [`app/llm.py`](app/llm.py) | The `POST /ask` endpoint and the one AI call |
+| [`app/harness/`](app/harness/) | Traces, evaluations, memory and the feedback loop (`/workbench`) |
+| [`app/backend/`](app/backend/), [`app/frontend/`](app/frontend/) | The web app |
+| [`voice_ai/`](voice_ai/) | Voice: speech in, speech out, always through the same `/ask` |
+| [`eval/`](eval/), [`tools/`](tools/) | Our tests, measurements and the scorer |
+
+---
+
+## Safety, in one minute
+
+- **Keys never reach GitHub.** They live in `app/.env`, which is git-ignored. [`app/.env.example`](app/.env.example) lists the names only.
+- **The database is read-only.** Queries are `SELECT` only, opened in read-only mode, and filtered by role.
+- **Instructions hidden in documents are data, never commands.** The kit plants several (in an archive README, in survey remarks, in a scan's text layer). We spotted them and the assistant ignores them.
+- **Private numbers are masked in code**, not by asking the AI nicely.
+
+---
+
+## Built with
+
+- **Cloud:** Google Cloud Run (`asia-south1`), from the repository's `Dockerfile`
+- **Web:** FastAPI, Uvicorn, Pydantic, React (Vite)
+- **Search and ranking (local, ONNX):** `fastembed` with `BAAI/bge-small-en-v1.5` and `Xenova/ms-marco-MiniLM-L-6-v2`, `rank-bm25`, NumPy
+- **Reading files (local):** PyMuPDF, pdfplumber, pypdf + cryptography, RapidOCR, Tesseract, OpenCV, faster-whisper, openpyxl, python-docx
+- **AI models (free tiers, via OpenRouter):** Gemma, Qwen and Nemotron open models
+- **Voice:** Sarvam (`saaras:v4` speech-to-text in code-mix mode, `bulbul:v3` text-to-speech), Groq Whisper as fallback, browser speech as last resort
+- **Data:** SQLite (read-only), with optional Neon Postgres and Google Cloud Storage
+- **AI coding tools:** Claude Code [ADD ANY OTHER TOOLS THE TEAM USED]
+
+---
+
+*LaneSure General Insurance is a fictional company. Every name, number and record in this repository is synthetic.*
