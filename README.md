@@ -16,9 +16,82 @@ A claims-desk assistant for LaneSure General Insurance. Customers and staff ask 
 
 ---
 
-## What is new in our design
+## Beyond the brief: a three-way architecture bake-off
 
-Most RAG systems search for *similar text*. Insurance needs the *rule in force*. Seven ideas make the difference, each one measured:
+The brief asked for one retrieval pipeline. We built **three complete, different architectures** behind the same `POST /ask`, ran every official question and our own tests through each, and measured exactly where each one wins and where it breaks.
+
+```mermaid
+flowchart LR
+    Q(["Question<br/>+ role"]) --> SW{"X-Retrieval-Mode"}
+
+    SW -- default --> A1
+    SW --> B1
+    SW --> C1
+
+    subgraph A["A · hybrid_graph · vector + keyword + graph"]
+        A1["Dense embeddings<br/>+ ID-aware BM25<br/>fused (RRF)"] --> A2["Cross-encoder<br/>re-ranks top 25"] --> A3["Legal-Git graph<br/>rule in force"]
+    end
+
+    subgraph B["B · vectorless_ml · no vectors, ML router"]
+        B1["Catalogue of<br/>104 document<br/>descriptors"] --> B2["Non-generative<br/>ML router<br/>(local ONNX)"] --> B3["Line-span +<br/>verbatim-quote<br/>verifier"]
+    end
+
+    subgraph C["C · vectorless_llm · no vectors, AI router"]
+        C1["Catalogue of<br/>104 document<br/>descriptors"] --> C2["LLM chooses<br/>documents<br/>(AI call #1)"] --> C3["Line-span +<br/>verbatim-quote<br/>verifier"]
+    end
+
+    A3 --> W["AI writes the answer<br/>with clause citations"]
+    B3 --> W
+    C3 --> W
+```
+
+### Same accuracy, very different bills
+
+| Measured on the LaneSure corpus (104 documents) | **A · `hybrid_graph`** (default) | **B · `vectorless_ml`** | **C · `vectorless_llm`** |
+|---|---|---|---|
+| Official scenarios | **110 / 110** | **110 / 110** | **110 / 110** |
+| Our own 16 new questions | **38 / 38** | **38 / 38** | **38 / 38** |
+| AI calls per question | ≤ 1 (0 on refusals) | ≤ 1 (router generates no tokens) | 2 |
+| Routing time, p50 on CPU | **~445 ms** | ~930–1,000 ms (~35 ms on GPU) | ~2,500 ms |
+| End-to-end, uncached p50 | **~3.3 s** | ~4.5 s | ~5.8 s |
+| Index upkeep | Re-chunk and re-embed when files change | **Almost none**: drop a file in | **Almost none** |
+| Citation guarantee | Citation anchors built at ingestion | **Verified in code**: line span + exact quote | **Verified in code** |
+
+### Then we grew the library to 10,000 documents
+
+| Documents | A · `hybrid_graph` | B · `vectorless_ml` | C · `vectorless_llm` router prompt |
+|---|---|---|---|
+| 100 (LaneSure) | **292 ms** | 915 ms | ~4,500 tokens |
+| 500 | **243 ms** | 4.1 s | ~22,500 tokens |
+| 2,000 | **257 ms** | 17.8 s | ~90,000 tokens |
+| 10,000 | **290 ms**, flat | **97.7 s** (337× slower) | **~450,000 tokens**, overflows the context |
+
+A narrows any library to 25 candidates before the expensive step, so its cost stays flat. B and C have to look at every document on every question, so their cost grows with the library.
+
+### Where each one wins
+
+- **A · `hybrid_graph`** wins on speed and scale. It is our default.
+- **B · `vectorless_ml`** wins at LaneSure's size: no index to maintain, and every citation is checked against the exact line it quotes. It is the right pick for a small, audit-heavy corpus.
+- **C · `vectorless_llm`** is beaten by B: same accuracy, but a second AI call and the same growth problem.
+
+### Try all three
+
+Use the switch on the [manager dashboard](https://lanesure-app-69228809927.asia-south1.run.app/dashboard), or send the header yourself:
+
+```bash
+curl -X POST https://lanesure-app-69228809927.asia-south1.run.app/ask \
+  -H "Content-Type: application/json" \
+  -H "X-Retrieval-Mode: vectorless_ml" \
+  -d '{"question": "What is the most LaneSure reimburses for towing a car inside Mumbai?", "user": {"id": "ST-003", "role": "claims_executive"}, "conversation_id": null}'
+```
+
+Modes: `hybrid_graph` (default), `vectorless_ml`, `vectorless_llm`. Rerun the benchmark with `python eval/compare_architectures.py`. Full numbers are in [EVALUATION.md](EVALUATION.md); the reasoning is Decision 5 in [DECISIONS.md](DECISIONS.md). Code: [`app/retrieval.py`](app/retrieval.py) (A) and [`app/vectorless.py`](app/vectorless.py) (B, C).
+
+---
+
+## What else is new in our design
+
+Most RAG systems search for *similar text*. Insurance needs the *rule in force*. Inside the default architecture, six more ideas make the difference, each one measured:
 
 | # | Idea | What it does | Proof |
 |---|---|---|---|
@@ -27,8 +100,7 @@ Most RAG systems search for *similar text*. Insurance needs the *rule in force*.
 | 3 | **Claim IDs as single words** | Search treats `CL-26-0004802` as one token instead of splitting it into "cl" and "26", so an ID question finds that claim, not hundreds of lookalike rows. | File recall@5 **81.6% → 97.4%** |
 | 4 | **Trust the pixels, not the text layer** | Every page with an image is read by two OCR engines, even when the PDF has text. One scanned circular hides a wrong number (₹1,60,000) in its text layer; the picture says ₹1,00,000. A strikethrough check reads corrected handwriting. | Scenarios E1 and E2 answered from the scan, not the trap |
 | 5 | **Two brains: a fast local one, a slow AI one** | Checking access, searching, re-ranking and every rupee calculation run locally in code. The AI model only turns finished facts into a sentence: at most **one** call per question, **zero** when declining. | Answer time **27.4 s → 3.7 s** uncached; exact rupees every time |
-| 6 | **A three-architecture bake-off** | We built three retrieval designs behind the same `/ask` (hybrid graph, vectorless with an ML router, vectorless with an AI router) and measured where each one breaks. All score 110/110; only one stays fast as the library grows. | At 10,000 documents: **290 ms** vs **97.7 s** (337× slower) |
-| 7 | **Answers that improve safely** | A thumbs-down becomes a regression test and a proposed fix. The fix goes live only if it passes the evaluation gate, with one-click rollback (`/workbench`). | Every answer is traced; see [EVALUATION.md](EVALUATION.md) |
+| 6 | **Answers that improve safely** | A thumbs-down becomes a regression test and a proposed fix. The fix goes live only if it passes the evaluation gate, with one-click rollback (`/workbench`). | Every answer is traced; see [EVALUATION.md](EVALUATION.md) |
 
 On top of that, the same `/ask` speaks: voice questions in English or Hinglish go through Sarvam's code-mix speech-to-text and come back as speech, with the sources still on screen.
 
@@ -122,19 +194,7 @@ flowchart LR
     W --> P --> A
 ```
 
-### Three designs, one switch
-
-We built three ways to find the right documents and measured them side by side. All three score **110 of 110**. They differ in cost and in how they cope as the library grows.
-
-| | **A · `hybrid_graph`** (default) | **B · `vectorless_ml`** | **C · `vectorless_llm`** |
-|---|---|---|---|
-| How it picks documents | Word + meaning search, re-rank 25 | A small model scores every document summary | An AI model chooses from document summaries |
-| AI calls per question | at most 1 | at most 1 | 2 |
-| Typical answer time (uncached) | ~3.3 s | ~4.5 s | ~5.8 s |
-| Upkeep | Re-index when files change | Almost none | Almost none |
-| At 10,000 documents | **~290 ms**, flat | ~97.7 s (337× slower) | ~450,000-token prompt, too big |
-
-Choose one with `RETRIEVAL_MODE` or the `X-Retrieval-Mode` header. The measurements are in [EVALUATION.md](EVALUATION.md); the reasons are in [DECISIONS.md](DECISIONS.md).
+The other two architectures, and how they compare, are described [above](#beyond-the-brief-a-three-way-architecture-bake-off).
 
 ---
 
