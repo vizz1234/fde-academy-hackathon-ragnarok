@@ -72,7 +72,11 @@ export function useVoiceConversation(
   // Small talk is shown in the chat and spoken, but never sent to /ask.
   local: (question: string, answer: string) => void,
   resetKey: string,
+  // True when an answer (typed or spoken) is already on screen: lets "explain the above response" through the gate.
+  hasContext: () => boolean = () => false,
 ) {
+  const hasContextRef = useRef(hasContext);
+  hasContextRef.current = hasContext;
   const [state, setStateRaw] = useState<VoiceState>("off");
   const [note, setNote] = useState("");
   const [level, setLevel] = useState(0); // live microphone level 0..1, shown in the voice bar
@@ -281,7 +285,11 @@ export function useVoiceConversation(
       const r = await fetch("/voice/intent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, after_query: followUp }),
+        body: JSON.stringify({
+          text,
+          after_query: followUp,
+          has_context: hasContextRef.current(),
+        }),
       });
       if (r.ok) return await r.json();
     } catch {
